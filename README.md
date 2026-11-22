@@ -5,8 +5,8 @@
 #  REKA
 
 ### La console de mixage tout-en-un pour Windows
-
-Voicemeeter pour le son, tes plugins VST pour les effets, **une seule fenêtre** pour tout piloter.
+ 
+Voicemeeter pour le son, tes plugins VST pour les effets, **une seule fenêtre** pour tout piloter. 
 
 <br>
 
@@ -423,7 +423,5 @@ Chaque push construit et teste `REKA.exe` sur GitHub ; pousser un tag `v…` pub
 <img src="reaper_mixer/assets/reka_mark.png" alt="" width="90">
 
 **REKA** est développé par **Regrettable** et **Zerka**
-
-Merci à **206** pour sa contribution
 
 </div>
