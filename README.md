@@ -2,11 +2,11 @@
 
 <img src="reaper_mixer/assets/reka_mark.png" alt="REKA" width="340">
 
-#  REKA
+#   REKA
 
-### La console de mixage tout-en-un pour Windows
+###   La console de mixage tout-en-un pour Windows
  
-Voicemeeter pour le son, tes plugins VST pour les effets, **une seule fenêtre** pour tout piloter. 
+Voicemeeter pour le son, tes plugins VST pour les effets, **une seule fenêtre**  pour tout piloter. 
 
 <br>
 
@@ -478,3 +478,4 @@ Chaque push construit et teste `REKA.exe` sur GitHub ; pousser un tag `v…` pub
 **REKA** est développé par **Regrettable** et **Zerka**
 
 </div>
+ 
