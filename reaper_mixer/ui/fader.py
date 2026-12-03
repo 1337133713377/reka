@@ -32,6 +32,7 @@ THUMB_W, THUMB_H = 22, 22
 TRACK_MARGIN = THUMB_H // 2 + 1   # marge haute/basse de la course (à reprendre dans les VU)
 SCALE_W = 24                      # colonne des graduations
 WIDTH = SCALE_W + 6 + THUMB_W + 2
+COMPACT_WIDTH = THUMB_W + 8       # fader compact (vue Mixes) : sans graduations
 DRAG_FINE = 0.25                  # Maj enfoncée : déplacement 4× plus fin
 WHEEL_STEP_DB = 0.5
 WHEEL_HOLD_S = 0.8                # après la molette, les relectures de Voicemeeter attendent
@@ -72,8 +73,13 @@ class Fader(QWidget):
     valueChanged = Signal(float)
 
     def __init__(self, parent: QWidget | None = None,
-                 orientation: Qt.Orientation = Qt.Orientation.Vertical) -> None:
+                 orientation: Qt.Orientation = Qt.Orientation.Vertical,
+                 compact: bool = False) -> None:
         super().__init__(parent)
+        # Compact : sans colonne de graduations, pour aligner plusieurs faders
+        # côte à côte (un par mix dans la vue Mixes)
+        self._compact = compact
+        self._thickness = COMPACT_WIDTH if compact else WIDTH
         self._value = 0.0
         self._muted = False
         self._dragging = False
@@ -82,6 +88,7 @@ class Fader(QWidget):
         self._wheel_until = 0.0
         self._orientation = Qt.Orientation.Vertical
         self.color_scope: int | str | None = None   # canal (couleur personnalisée)
+        self.color_element = "fader"                 # élément coloré (« send0 »… pour un mix)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setToolTip("Glisser pour régler · Maj = réglage fin · double-clic = 0 dB")
         self.setOrientation(orientation)
@@ -113,11 +120,11 @@ class Fader(QWidget):
         self.setMinimumSize(0, 0)
         self.setMaximumSize(16777215, 16777215)
         if self.horizontal:
-            self.setFixedHeight(WIDTH)
+            self.setFixedHeight(self._thickness)
             self.setMinimumWidth(120)
             self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         else:
-            self.setFixedWidth(WIDTH)
+            self.setFixedWidth(self._thickness)
             self.setMinimumHeight(120)
             self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding)
         self.updateGeometry()
@@ -140,6 +147,8 @@ class Fader(QWidget):
         return float(TRACK_MARGIN), self._length() - TRACK_MARGIN
 
     def _rail_x(self) -> float:
+        if self._compact:
+            return self._thickness / 2
         return SCALE_W + 6 + THUMB_W / 2
 
     def _y_for(self, db: float) -> float:
@@ -164,12 +173,12 @@ class Fader(QWidget):
 
         # Graduations (traits ; les chiffres sont dessinés à part, à l'endroit)
         p.setPen(QPen(styles.color(styles.GREEN_SCALE), 1))
-        for mark in SCALE_MARKS:
+        for mark in () if self._compact else SCALE_MARKS:
             if styles.INTERFACE.scale_labels or mark == 0:
                 y = self._y_for(mark)
                 p.drawLine(QPointF(SCALE_W - 3, y), QPointF(SCALE_W, y))
 
-        accent = styles.accent("fader", self.color_scope)
+        accent = styles.accent(self.color_element, self.color_scope)
         cy = self._y_for(self._value)
         if shape == "line":
             self._paint_line(p, rail_x, top, bottom, cy, accent)
@@ -202,7 +211,7 @@ class Fader(QWidget):
 
     def _paint_scale_labels(self, p: QPainter) -> None:
         """Chiffres de l'échelle (toujours à l'endroit, même à l'horizontale)."""
-        if not styles.INTERFACE.scale_labels:
+        if self._compact or not styles.INTERFACE.scale_labels:
             return
         p.setFont(styles.font(8, QFont.Weight.Medium))
         drawn: list[float] = []
@@ -244,7 +253,7 @@ class Fader(QWidget):
             gradient.setColorAt(0.5, QColor("#a8a394"))
             gradient.setColorAt(1, QColor("#7d7869"))
         elif style == "fin":
-            gradient.setColorAt(0, QColor(styles.accent_bright("fader", self.color_scope)))
+            gradient.setColorAt(0, QColor(styles.accent_bright(self.color_element, self.color_scope)))
             gradient.setColorAt(1, QColor(accent))
         else:
             gradient.setColorAt(0, QColor(styles.WHITE))

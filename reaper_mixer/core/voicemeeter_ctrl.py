@@ -13,6 +13,10 @@ Correspondance par défaut (config.json → voicemeeter.strip_maps / routing) :
     Banana : strips UI 0..4 → strips VM 0, 1, 3, 4, 2 (5 entrées seulement)
     knobs Monitor / Mic Out / Discord / Obs → bus A1 / B1 / B2 / A2
 
+Chaque knob de routing est aussi un « mix » (vue Mixes, façon Wave Link) : le
+volume et le Muet de son bus sont lus et réglables (Bus[i].Gain / .Mute), avec
+le niveau de sa sortie.
+
 Intellipan (le carré avec le petit cube rouge) : entrées matérielles = modes
 Voix (Color_x/y), Position (Pan_x/y) et Effets (fx_x/y) ; entrées virtuelles =
 Position seulement (Pan 5.1). Plages de l'API Remote : x de -0,5 à +0,5,
@@ -111,6 +115,16 @@ def input_channel(strip: int, physical_strips: int = PHYSICAL_STRIPS) -> int:
     return 2 * physical_strips + 8 * (strip - physical_strips)
 
 
+def route_buses(cfg: dict) -> tuple[str, ...]:
+    """Bus de chaque knob de routing (« A1 », « B1 »…) pour l'édition choisie ;
+    un bus absent de l'édition est remplacé par celui du routing par défaut."""
+    ed = edition(cfg)
+    routing = cfg.get("voicemeeter", {}).get("routing", DEFAULT_ROUTING)
+    return tuple(_bus_name(route.get("bus", ""), ed,
+                           DEFAULT_ROUTING[i]["bus"] if i < len(DEFAULT_ROUTING) else "A1")
+                 for i, route in enumerate(routing))
+
+
 def strip_channels(cfg: dict) -> list[int]:
     """Premier canal d'insert de chaque strip de l'UI."""
     ed = edition(cfg)
@@ -178,13 +192,22 @@ class StripParams:
 
 
 @dataclass(frozen=True)
+class BusParams:
+    """Bus d'un knob de routing (un « mix ») : volume de sortie et Muet."""
+
+    gain: float
+    mute: bool
+
+
+@dataclass(frozen=True)
 class MixerParams:
     strips: tuple[StripParams, ...]
     headphone_gain: float
+    buses: tuple[BusParams, ...] = ()        # un par knob de routing (vue Mixes)
 
     def to_state(self) -> dict:
         """Forme sauvegardée dans config.json (section « state »)."""
-        return {
+        state = {
             "strips": [
                 {"gain": s.gain, "mute": s.mute, "routes": list(s.routes), "sends": list(s.sends),
                  "pads": {mode: [x, y] for mode, x, y in s.pads}}
@@ -192,12 +215,16 @@ class MixerParams:
             ],
             "headphone_db": self.headphone_gain,
         }
+        if self.buses:
+            state["buses"] = [{"gain": b.gain, "mute": b.mute} for b in self.buses]
+        return state
 
 
 @dataclass(frozen=True)
 class MixerLevels:
     strips: tuple[tuple[float, float], ...]  # (gauche, droite) en dB, post-fader
     master: tuple[float, float]              # sortie du bus casque
+    buses: tuple[tuple[float, float], ...] = ()   # sortie du bus de chaque knob de routing
 
 
 # --- Périphériques (entrées matérielles, sorties A1…) ------------------------
@@ -244,11 +271,7 @@ class VoicemeeterController(QObject):
         self._kind = self._edition.kind
         self._strips = strip_map(cfg)
         # Bus de chaque knob : nom (« B1 ») et index dans l'API de l'édition
-        routing = section.get("routing", DEFAULT_ROUTING)
-        self._route_names = tuple(
-            _bus_name(route.get("bus", ""), self._edition,
-                      DEFAULT_ROUTING[i]["bus"] if i < len(DEFAULT_ROUTING) else "A1")
-            for i, route in enumerate(routing))
+        self._route_names = route_buses(cfg)
         self._route_buses = tuple(self._edition.buses.index(n) for n in self._route_names)
         self._headphone_bus = self._edition.buses.index(
             _bus_name(section.get("headphone_bus", "A1"), self._edition, "A1"))
@@ -357,6 +380,11 @@ class VoicemeeterController(QObject):
         return self._edition
 
     @property
+    def route_buses(self) -> tuple[str, ...]:
+        """Bus de chaque knob de routing (« A1 », « B1 »…)."""
+        return self._route_names
+
+    @property
     def supports_sends(self) -> bool:
         """Niveaux d'envoi par bus (knobs) : Potato uniquement."""
         return self._edition.gain_layers
@@ -400,6 +428,13 @@ class VoicemeeterController(QObject):
 
     def set_headphone_gain(self, db: float) -> None:
         self._queue(f"Bus[{self._headphone_bus}].Gain", _clamp_gain(db))
+
+    # --- mixes : bus de chaque knob de routing (vue Mixes)
+    def set_bus_gain(self, route: int, db: float) -> None:
+        self._queue(f"Bus[{self._route_buses[route]}].Gain", _clamp_gain(db))
+
+    def set_bus_mute(self, route: int, muted: bool) -> None:
+        self._queue(f"Bus[{self._route_buses[route]}].Mute", 1.0 if muted else 0.0)
 
     # --- périphériques : micro / carte son de chaque entrée, sortie de chaque bus A
     @property
@@ -470,6 +505,12 @@ class VoicemeeterController(QObject):
                 for mode, xy in pads.items():
                     if isinstance(xy, (list, tuple)) and len(xy) == 2:
                         self.set_pad(index, mode, xy[0], xy[1])
+        for route, bus in enumerate(state.get("buses", [])[: len(self._route_buses)]):
+            if isinstance(bus, dict):
+                if "gain" in bus:
+                    self.set_bus_gain(route, bus["gain"])
+                if "mute" in bus:
+                    self.set_bus_mute(route, bool(bus["mute"]))
         if "headphone_db" in state:
             self.set_headphone_gain(state["headphone_db"])
 
@@ -576,6 +617,9 @@ class VoicemeeterController(QObject):
         params = MixerParams(
             strips=tuple(strips),
             headphone_gain=round(self._get(f"Bus[{self._headphone_bus}].Gain"), 2),
+            buses=tuple(BusParams(round(self._get(f"Bus[{bus}].Gain"), 2),
+                                  self._get(f"Bus[{bus}].Mute") >= 0.5)
+                        for bus in self._route_buses),
         )
         if params != self._last_params:
             self._last_params = params
@@ -588,10 +632,15 @@ class VoicemeeterController(QObject):
             channel = input_channel(vm_strip, self._edition.physical_strips)
             strips.append((amp_to_db(get_level(LEVEL_POSTFADER, channel)),
                            amp_to_db(get_level(LEVEL_POSTFADER, channel + 1))))
-        base = self._headphone_bus * CHANNELS_PER_BUS
-        master = (amp_to_db(get_level(LEVEL_OUTPUT, base)),
-                  amp_to_db(get_level(LEVEL_OUTPUT, base + 1)))
-        self.levels_changed.emit(MixerLevels(tuple(strips), master))
+        def bus_level(bus: int) -> tuple[float, float]:
+            base = bus * CHANNELS_PER_BUS
+            return (amp_to_db(get_level(LEVEL_OUTPUT, base)),
+                    amp_to_db(get_level(LEVEL_OUTPUT, base + 1)))
+
+        master = bus_level(self._headphone_bus)
+        buses = tuple(master if bus == self._headphone_bus else bus_level(bus)
+                      for bus in self._route_buses)
+        self.levels_changed.emit(MixerLevels(tuple(strips), master, buses))
 
     def _read_devices_if_due(self) -> None:
         with self._lock:

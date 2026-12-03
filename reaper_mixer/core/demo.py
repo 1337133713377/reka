@@ -19,9 +19,9 @@ from PySide6.QtCore import QObject, QTimer, Signal
 from core.effects import HOST_REAPER, EffectsHost, samples_to_ms
 from core.engine_load import EngineLoad
 from core.reaper_ctrl import AudioDevice, FxInfo, TrackInfo, track_latency_samples
-from core.voicemeeter_ctrl import (DEFAULT_ROUTING, SILENCE_DB, AudioEndpoint, DeviceReport,
-                                   MixerLevels, MixerParams, StripParams, clamp_pad, edition,
-                                   hardware_buses, pad_modes, strip_map)
+from core.voicemeeter_ctrl import (DEFAULT_ROUTING, SILENCE_DB, AudioEndpoint, BusParams,
+                                   DeviceReport, MixerLevels, MixerParams, StripParams, clamp_pad,
+                                   edition, hardware_buses, pad_modes, route_buses, strip_map)
 
 DEMO_INPUTS = (AudioEndpoint("Microphone (USB Audio)", "wdm"),
                AudioEndpoint("Entrée ligne (Realtek Audio)", "wdm"),
@@ -72,6 +72,11 @@ class DemoVoicemeeter(QObject):
             for index, vm in enumerate(self._vm_strips)
         ]
         self._headphone = 0.0
+        # Bus de chaque knob (mixes) ; celui du casque partage son volume avec le knob Casque
+        self.route_buses = route_buses(cfg)
+        self._headphone_bus = str(cfg.get("voicemeeter", {}).get("headphone_bus", "A1")).upper()
+        self._bus_gains = {bus: 0.0 for bus in self.route_buses}
+        self._bus_mutes = {bus: False for bus in self.route_buses}
         self._strip_devices = {0: DEMO_INPUTS[0].name}
         self._bus_devices = {"A1": DEMO_OUTPUTS[0].name}
         self.inserts: set[int] = set()
@@ -147,6 +152,21 @@ class DemoVoicemeeter(QObject):
         self._headphone = db
         self._emit_params()
 
+    def set_bus_gain(self, route: int, db: float) -> None:
+        bus = self.route_buses[route]
+        if bus == self._headphone_bus:
+            self._headphone = db
+        else:
+            self._bus_gains[bus] = db
+        self._emit_params()
+
+    def set_bus_mute(self, route: int, muted: bool) -> None:
+        self._bus_mutes[self.route_buses[route]] = bool(muted)
+        self._emit_params()
+
+    def _bus_gain(self, bus: str) -> float:
+        return self._headphone if bus == self._headphone_bus else self._bus_gains.get(bus, 0.0)
+
     # --- périphériques simulés
     @property
     def hardware_buses(self) -> tuple[str, ...]:
@@ -180,7 +200,9 @@ class DemoVoicemeeter(QObject):
         self._emit_params()
 
     def _emit_params(self) -> None:
-        self.params_changed.emit(MixerParams(tuple(self._strips), self._headphone))
+        buses = tuple(BusParams(self._bus_gain(bus), self._bus_mutes.get(bus, False))
+                      for bus in self.route_buses)
+        self.params_changed.emit(MixerParams(tuple(self._strips), self._headphone, buses))
 
     def levels_at(self, t: float) -> MixerLevels:
         strips = []
@@ -192,7 +214,19 @@ class DemoVoicemeeter(QObject):
             strips.append((base + strip.gain + random.uniform(-3, 3),
                            base + strip.gain + random.uniform(-3, 3)))
         master = max(level for pair in strips for level in pair)
-        return MixerLevels(tuple(strips), (master + self._headphone, master + self._headphone - 1))
+        buses = []
+        for route, bus in enumerate(self.route_buses):
+            # Ce que reçoit le bus : les strips qui y sont envoyées, à leur niveau d'envoi
+            sent = [max(level) + (strip.sends[route] if self.supports_sends else 0.0)
+                    for strip, level in zip(self._strips, strips)
+                    if not strip.mute and route < len(strip.routes) and strip.routes[route]]
+            if not sent or self._bus_mutes.get(bus, False):
+                buses.append((SILENCE_DB, SILENCE_DB))
+                continue
+            out = max(sent) + self._bus_gain(bus)
+            buses.append((out, out - 1))
+        return MixerLevels(tuple(strips), (master + self._headphone, master + self._headphone - 1),
+                           tuple(buses))
 
     def _tick(self) -> None:
         self.levels_changed.emit(self.levels_at(time.monotonic() - self._t0))

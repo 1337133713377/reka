@@ -6,6 +6,12 @@ Fenêtre « comme Voicemeeter » : taille compacte par défaut (strips + master,
 sans grand vide), position et taille mémorisées, réduction possible dans la
 zone de notification (icône à côté de l'horloge).
 
+Deux dispositions (config ui.view, interrupteur Console | Mixes du Master) : la
+console REKA, ou la vue Mixes façon Elgato Wave Link (ui/mixes_view.py : une
+colonne par source, un curseur par mix). Les strips de la console existent dans
+les deux cas : la vue Mixes est affichée à leur place, branchée sur les mêmes
+moteurs, et la fenêtre tient les deux à jour.
+
 Aussi : volume par application (bouton « Apps » des strips virtuelles),
 mises à jour (vérification au démarrage puis régulière, pill dans le Master),
 Discord (Rich Presence, micro synchronisé avec le Muet d'une strip) et
@@ -41,6 +47,7 @@ from ui import decor, interfaces, styles
 from ui.app_mixer import AppMixerPopup
 from ui.fx_pill import format_cost
 from ui.master_widget import MasterWidget
+from ui.mixes_view import MixesView, mix_infos
 from ui.project_dialog import ProjectDialog
 from ui.settings_dialog import SettingsDialog
 from ui.strip_widget import StripWidget
@@ -246,13 +253,20 @@ class MainWindow(QMainWindow):
         layout = QHBoxLayout(self.background)
         layout.setContentsMargins(12, 12, 14, 12)
         layout.setSpacing(STRIP_GAP)
-        # Strips : en colonnes côte à côte (console) ou en lignes empilées (rack)
-        self.strip_box = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        # Strips : en colonnes côte à côte (console) ou en lignes empilées (rack).
+        # Vue Mixes : affichée à la place des strips (créée à la demande)
+        self.console_area = QWidget()
+        self.strip_box = QBoxLayout(QBoxLayout.Direction.LeftToRight, self.console_area)
+        self.strip_box.setContentsMargins(0, 0, 0, 0)
         self.strip_box.setSpacing(STRIP_GAP)
-        layout.addLayout(self.strip_box, 1)
+        layout.addWidget(self.console_area, 1)
+        self.mixes: MixesView | None = None
+        self._view: str | None = None           # vue affichée (apply_layout)
+        self._mixes_key: tuple | None = None    # ce qui a servi à construire la vue Mixes
 
         routing = cfg.get("voicemeeter", {}).get("routing", DEFAULT_ROUTING)
         labels = [route.get("label", route.get("bus", "?")) for route in routing]
+        self._route_labels = labels
         names = list(ui_cfg.get("strip_names", []))
         sends = bool(getattr(vm, "supports_sends", True))
         pad_modes = list(ui_cfg.get("pad_modes", []))
@@ -277,6 +291,7 @@ class MainWindow(QMainWindow):
         self.master.updateRequested.connect(self.open_update)
         self.master.engineRequested.connect(self.toggle_engine_window)
         self.master.listenToggled.connect(self.toggle_listen)
+        self.master.viewRequested.connect(self.set_view)
         self.show_listen()
         # Musique en cours (contrôles média de Windows)
         self.master.media.previousRequested.connect(self._media.previous)
@@ -291,6 +306,8 @@ class MainWindow(QMainWindow):
         self.toast = Toast(self.background)
         self._tray = self._make_tray()
         self._orientation = self._density = None   # disposition appliquée par apply_appearance
+        # Effets : textes et possibilités selon le moteur (strips et colonnes Mixes)
+        self._fx_measurable = load is not None and load.can_measure and reaper.manages_fx
         self.apply_appearance()
         self._restore_geometry()
 
@@ -303,11 +320,8 @@ class MainWindow(QMainWindow):
         reaper.device_changed.connect(self._on_device)
         reaper.project_changed.connect(self._on_project)
         reaper.command_failed.connect(self.toast.show_message)
-        measurable = load is not None and load.can_measure and reaper.manages_fx
         for strip in self.strips:
-            strip.configure_effects(reaper.add_label, reaper.strip_hint(strip.index),
-                                    reaper.manages_fx, *self._chain_tooltips())
-            strip.set_fx_abilities(bool(getattr(reaper, "can_move_fx", False)), measurable)
+            self._configure_effects(strip)
         if load is not None:
             load.changed.connect(self._on_load)
 
@@ -362,35 +376,55 @@ class MainWindow(QMainWindow):
                 self._on_update_available(updater.latest)
 
     # ---------------------------------------------------------- câblage
-    def _wire_strip(self, strip: StripWidget) -> None:
+    def _wire_strip(self, strip) -> None:
+        """Relie une strip de la console, ou une colonne de la vue Mixes (mêmes
+        signaux, sauf l'Intellipan qu'elle n'a pas), aux moteurs."""
         vm, reaper = self._vm, self._reaper
-        strip.gainChanged.connect(vm.set_gain)
-        strip.muteToggled.connect(vm.set_mute)
-        strip.routeToggled.connect(vm.set_route)
-        strip.sendChanged.connect(vm.set_send)
-        strip.padMoved.connect(vm.set_pad)
-        strip.padModeChanged.connect(self._on_pad_mode)
-        strip.appsRequested.connect(self.open_app_mixer)
-        strip.renamed.connect(self._on_renamed)
-        strip.chainToggled.connect(reaper.set_chain_enabled)
-        strip.fxAddRequested.connect(self.add_effect)
-        strip.fxOpenRequested.connect(self._open_effect)
-        strip.fxBypassRequested.connect(reaper.set_fx_enabled)
-        strip.fxRemoveRequested.connect(self._remove_effect)
-        strip.fxMoveRequested.connect(self.move_effect)
-        strip.fxMeasureRequested.connect(self.measure_effect)
+        for signal, slot in (
+                ("gainChanged", vm.set_gain), ("muteToggled", vm.set_mute),
+                ("routeToggled", vm.set_route), ("sendChanged", vm.set_send),
+                ("padMoved", vm.set_pad), ("padModeChanged", self._on_pad_mode),
+                ("appsRequested", self.open_app_mixer), ("renamed", self._on_renamed),
+                ("chainToggled", reaper.set_chain_enabled), ("fxAddRequested", self.add_effect),
+                ("fxOpenRequested", self._open_effect), ("fxBypassRequested", reaper.set_fx_enabled),
+                ("fxRemoveRequested", self._remove_effect), ("fxMoveRequested", self.move_effect),
+                ("fxMeasureRequested", self.measure_effect)):
+            if hasattr(strip, signal):
+                getattr(strip, signal).connect(slot)
+
+    def _configure_effects(self, widget) -> None:
+        """Textes et possibilités de la zone d'effets d'une strip ou d'une colonne Mixes."""
+        reaper = self._reaper
+        widget.configure_effects(reaper.add_label, reaper.strip_hint(widget.index),
+                                 reaper.manages_fx, *self._chain_tooltips())
+        widget.set_fx_abilities(bool(getattr(reaper, "can_move_fx", False)), self._fx_measurable)
+
+    def _channels(self) -> list:
+        """Strips de la console, puis colonnes de la vue Mixes si elle existe."""
+        return [*self.strips, *(self.mixes.cards if self.mixes is not None else [])]
+
+    def _channel_widget(self, index: int):
+        """Le widget du canal affiché : colonne Mixes ou strip de la console."""
+        if self._view == interfaces.MIXES and self.mixes is not None and index < len(self.mixes.cards):
+            return self.mixes.cards[index]
+        return self.strips[index]
 
     # ------------------------------------------------------- moteurs → UI
     def _on_params(self, params: MixerParams) -> None:
         self._params = params
         for strip, strip_params in zip(self.strips, params.strips):
             strip.set_params(strip_params)
+        if self.mixes is not None:
+            self.mixes.set_params(params)
         self.master.set_headphone(params.headphone_gain)
         self._sync_mute(params)
 
     def _on_levels(self, levels: MixerLevels) -> None:
-        for strip, strip_levels in zip(self.strips, levels.strips):
-            strip.set_levels(strip_levels)
+        if self._view == interfaces.MIXES and self.mixes is not None:
+            self.mixes.set_levels(levels)       # la console est cachée : inutile de la dessiner
+        else:
+            for strip, strip_levels in zip(self.strips, levels.strips):
+                strip.set_levels(strip_levels)
         self.master.set_levels(levels.master)
 
     def _chain_tooltips(self) -> tuple[str, str]:
@@ -409,7 +443,7 @@ class MainWindow(QMainWindow):
         host = self._reaper
         create = (host.kind != HOST_REAPER
                   or bool(self._cfg.get("reaper", {}).get("manage_routing", True)))
-        for strip in self.strips:
+        for strip in self._channels():
             track = tracks[strip.index] if strip.index < len(tracks) else None
             strip.set_track(track)
             strip.set_fx_hint(host.strip_hint(strip.index))
@@ -488,7 +522,7 @@ class MainWindow(QMainWindow):
     def refresh_app_counts(self) -> None:
         if not self.isVisible() or self.isMinimized():
             return
-        for strip in self.strips:
+        for strip in self._channels():
             if strip.apps is not None:
                 index = self._vm.virtual_input(strip.index)
                 strip.apps.set_count(len(self._apps.apps(index)) if index is not None else 0)
@@ -502,7 +536,8 @@ class MainWindow(QMainWindow):
             self._app_mixer.close()
         self._app_mixer = AppMixerPopup(self._apps, virtual, strip.strip_name(), self)
         self._app_mixer.destroyed.connect(self._on_app_mixer_closed)
-        self._app_mixer.show_under(strip.apps)
+        anchor = self._channel_widget(index).apps or strip.apps
+        self._app_mixer.show_under(anchor)
 
     def _on_app_mixer_closed(self) -> None:
         self._app_mixer = None
@@ -707,6 +742,10 @@ class MainWindow(QMainWindow):
         self._on_renamed(index, name)
 
     def _on_renamed(self, index: int, name: str) -> None:
+        # Le même nom sur la strip et sur la colonne Mixes (l'une a pu être renommée)
+        for widget in self._channels():
+            if widget.index == index and widget.name.text() != name:
+                widget.name.setText(name)
         names = self._cfg.setdefault("ui", {}).setdefault("strip_names", [])
         while len(names) <= index:
             names.append(f"Strip {len(names) + 1}")
@@ -818,7 +857,7 @@ class MainWindow(QMainWindow):
 
     def _show_fx_costs(self) -> None:
         cores = os.cpu_count() or 1
-        for strip in self.strips:
+        for strip in self._channels():
             strip.set_fx_costs([format_cost(self._fx_costs[name], cores) if name in self._fx_costs
                                 else "" for name in strip.fx_names()])
 
@@ -992,6 +1031,8 @@ class MainWindow(QMainWindow):
         self.apply_layout()
         for strip in self.strips:             # couleurs par élément (feuilles de style)
             strip.apply_colors()
+        if self.mixes is not None:
+            self.mixes.apply_colors()
         self.master.apply_colors()
         self.master.apply_interface()
         self._update_media()
@@ -1019,6 +1060,7 @@ class MainWindow(QMainWindow):
         for strip in self.strips:
             strip.set_layout(orientation, density)
         self.master.set_density(density)
+        changed = self._apply_view(density) or changed
         first = self._orientation is None
         self._orientation, self._density = orientation, density
         if changed and not first:
@@ -1026,6 +1068,74 @@ class MainWindow(QMainWindow):
             layout.activate()
             self._apply_minimum_size()
             self.reset_window_size()
+
+    # ------------------------------------------------------------ vue Mixes
+    def view(self) -> str:
+        """Vue affichée : interfaces.CONSOLE ou interfaces.MIXES."""
+        return self._view or interfaces.DEFAULT_VIEW
+
+    def set_view(self, view: str) -> None:
+        """Change de disposition (interrupteur du Master, réglages) et la retient."""
+        view = interfaces.choice(view, interfaces.VIEWS, interfaces.DEFAULT_VIEW)
+        self._cfg.setdefault("ui", {})["view"] = view
+        self.apply_layout()
+        self._save_config()
+
+    def _apply_view(self, density: str) -> bool:
+        """Affiche la console ou la vue Mixes (construite, ou reconstruite si les mix
+        affichés ont changé) ; True si la disposition a changé."""
+        ui_cfg = self._cfg.get("ui", {})
+        view = interfaces.view(ui_cfg)
+        changed = False
+        if view == interfaces.MIXES:
+            shown = interfaces.shown_mixes(ui_cfg, len(self._route_labels))
+            key = (tuple(shown), tuple(self._route_labels))
+            if self.mixes is None or key != self._mixes_key:
+                self._build_mixes(shown)
+                self._mixes_key = key
+                changed = True
+            self.mixes.set_density(density)
+        self.console_area.setVisible(view != interfaces.MIXES)
+        if self.mixes is not None:
+            self.mixes.setVisible(view == interfaces.MIXES)
+        self.master.set_view(view)
+        changed = changed or (self._view is not None and view != self._view)
+        self._view = view
+        return changed
+
+    def _build_mixes(self, shown: list[int]) -> None:
+        """(Re)crée la vue Mixes, la branche sur les moteurs et lui donne l'état actuel."""
+        layout = self.background.layout()
+        if self.mixes is not None:
+            layout.removeWidget(self.mixes)
+            self.mixes.deleteLater()
+        vm = self._vm
+        buses = tuple(getattr(vm, "route_buses", ()) or ())
+        mixes = [mix for mix in mix_infos(self._route_labels, buses) if mix.route in shown]
+        links = list(self._cfg.get("ui", {}).get("mix_links", []))
+        self.mixes = MixesView([strip.strip_name() for strip in self.strips], mixes,
+                               sends=bool(getattr(vm, "supports_sends", True)),
+                               physical=[vm.is_physical(i) for i in range(len(self.strips))],
+                               apps=[strip.apps is not None for strip in self.strips],
+                               links=links)
+        layout.insertWidget(layout.indexOf(self.console_area) + 1, self.mixes, 1)
+        for card in self.mixes.cards:
+            self._wire_strip(card)
+            card.linkToggled.connect(self._on_mix_link)
+            self._configure_effects(card)
+        panel = self.mixes.panel
+        if hasattr(vm, "set_bus_gain"):
+            panel.busGainChanged.connect(vm.set_bus_gain)
+            panel.busMuteToggled.connect(vm.set_bus_mute)
+        if self._params is not None:
+            self.mixes.set_params(self._params)
+        self._on_tracks(self._tracks)           # effets, délais, état du moteur
+        self.refresh_app_counts()
+
+    def _on_mix_link(self, index: int, linked: bool) -> None:
+        links = self._cfg.setdefault("ui", {}).setdefault("mix_links", [])
+        links.extend([False] * (index + 1 - len(links)))
+        links[index] = linked
 
     # -------------------------------------------------------------- fenêtre
     def compact_size(self) -> tuple[int, int]:
@@ -1035,6 +1145,9 @@ class MainWindow(QMainWindow):
 
     def _apply_minimum_size(self) -> None:
         width, _ = self.compact_size()
+        if self._view == interfaces.MIXES:
+            # Les colonnes des sources défilent : la fenêtre peut être plus étroite
+            width = min(width, self.background.layout().minimumSize().width())
         # Hauteur minimale : celle prévue, sauf sur un petit écran (1280×720 logiques
         # à 150 %) où elle doit tenir au-dessus de la barre des tâches
         layout_min = self.background.layout().minimumSize().height()
@@ -1048,6 +1161,8 @@ class MainWindow(QMainWindow):
         saved = ui_cfg.get("geometry")
         if ui_cfg.get("layout_version") != LAYOUT_VERSION:
             saved = None          # taille prévue pour l'ancienne disposition des strips
+        if ui_cfg.get("geometry_view", interfaces.DEFAULT_VIEW) != self.view():
+            saved = None          # taille prévue pour l'autre vue (console / Mixes)
         if saved and self.restoreGeometry(QByteArray.fromBase64(saved.encode("ascii"))):
             return
         self.reset_window_size()
@@ -1066,6 +1181,8 @@ class MainWindow(QMainWindow):
         if area is None:
             self.resize(width, height)
             return
+        if self._view == interfaces.MIXES:     # colonnes défilantes : tenir dans l'écran
+            width = max(self.minimumWidth(), min(width, area.width()))
         height = max(self.minimumHeight(), min(height, area.height() - TITLE_BAR_ALLOWANCE))
         self.resize(width, height)
         left = area.x() + max(0, (area.width() - self.frameGeometry().width()) // 2)
@@ -1187,6 +1304,7 @@ class MainWindow(QMainWindow):
         ui_cfg = self._cfg.setdefault("ui", {})
         ui_cfg["geometry"] = bytes(self.saveGeometry().toBase64()).decode("ascii")
         ui_cfg["layout_version"] = LAYOUT_VERSION    # la taille enregistrée va avec cette disposition
+        ui_cfg["geometry_view"] = self.view()
         for legacy in ("width", "height"):   # remplacés par « geometry »
             ui_cfg.pop(legacy, None)
         self._save_config()

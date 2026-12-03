@@ -1010,6 +1010,19 @@ QLabel#masterLabel {{
     font-size: 11px;
     font-weight: 500;
 }}
+QLabel#mixValue {{
+    color: {TEXT_PRIMARY};
+    font-size: 10px;
+    font-weight: 600;
+}}
+QLabel#mixValue[muted="true"] {{
+    color: {TEXT_MUTED};
+}}
+QLabel#mixBus {{
+    color: {TEXT_MUTED};
+    font-size: 9px;
+    font-weight: 600;
+}}
 
 /* ---- bouton Muet ---- */
 QPushButton#muteButton {{
@@ -1444,7 +1457,14 @@ QLabel#stripName, QLabel#faderValue, QLabel#masterValue {{
     {_bevel_edges(BG_SECTION, sunken=True, width=1)}
     padding: 1px 4px;
 }}
-QLabel#faderValue[muted="true"] {{
+QLabel#mixValue {{
+    background: {LCD_BG};
+    color: {LCD_TEXT};
+    font-family: {_lcd_font()};
+    {_bevel_edges(BG_SECTION, sunken=True, width=1)}
+    padding: 1px 1px;
+}}
+QLabel#faderValue[muted="true"], QLabel#mixValue[muted="true"] {{
     color: {mix(LCD_TEXT, LCD_BG, 0.6)};
 }}
 QLabel#stripName {{

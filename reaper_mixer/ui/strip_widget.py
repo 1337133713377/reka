@@ -466,9 +466,129 @@ class EditableLabel(QWidget):
 
 
 # --------------------------------------------------------------------------- #
+# Zone d'effets (partagée par les strips de la console et les colonnes Mixes)
+# --------------------------------------------------------------------------- #
+class EffectsSection:
+    """Bloc « Effets » : titre, délai ajouté, badge FX et liste des plugins.
+
+    Mixin d'un widget qui a `index` et les signaux chainToggled, fxAddRequested,
+    fxOpenRequested, fxBypassRequested, fxRemoveRequested, fxMeasureRequested et
+    fxMoveRequested (StripWidget, ChannelCard de la vue Mixes)."""
+
+    _track: TrackInfo | None = None
+
+    def _build_fx_section(self) -> QFrame:
+        section = make_section()
+        section.setParent(self)
+        box = QVBoxLayout(section)
+        box.setContentsMargins(5, 5, 5, 5)
+        box.setSpacing(4)
+
+        header = QHBoxLayout()
+        header.setContentsMargins(2, 0, 0, 0)
+        self.fx_title = QLabel("Effets")
+        self.fx_title.setObjectName("sectionTitle")
+        header.addWidget(self.fx_title)
+        header.addStretch(1)
+        self.latency_label = QLabel()
+        self.latency_label.setObjectName("latencyLabel")
+        self.latency_label.hide()
+        header.addWidget(self.latency_label)
+        self.fx_badge = FxBadge()
+        self.fx_badge.clicked.connect(lambda: self.chainToggled.emit(self.index, self.fx_badge.isChecked()))
+        header.addWidget(self.fx_badge)
+        box.addLayout(header)
+
+        self.fx_list = FxList()
+        self.fx_list.strip_index = self.index
+        self.fx_list.addRequested.connect(lambda: self.fxAddRequested.emit(self.index))
+        self.fx_list.openRequested.connect(lambda i: self.fxOpenRequested.emit(self.index, i))
+        self.fx_list.bypassRequested.connect(lambda i, on: self.fxBypassRequested.emit(self.index, i, on))
+        self.fx_list.removeRequested.connect(lambda i: self.fxRemoveRequested.emit(self.index, i))
+        self.fx_list.measureRequested.connect(lambda i: self.fxMeasureRequested.emit(self.index, i))
+        self.fx_list.moveRequested.connect(
+            lambda strip, i, gap, copy: self.fxMoveRequested.emit(strip, i, self.index, gap, copy))
+        scroll = QScrollArea()
+        scroll.setObjectName("fxScroll")
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setWidget(self.fx_list)
+        scroll.viewport().setAutoFillBackground(False)
+        self.fx_list.setAutoFillBackground(False)
+        box.addWidget(scroll, 1)
+        return section
+
+    def set_track(self, track: TrackInfo | None) -> None:
+        """Piste REAPER de la strip (None : aucune piste du projet n'écoute ses canaux)."""
+        self._track = track
+        if track is None:
+            self.fx_list.set_effects([])
+            self.fx_badge.setEnabled(False)
+            self.fx_badge.setToolTip("Aucune piste REAPER pour cette strip : "
+                                     "ajoute un effet pour en créer une.")
+            return
+        self.fx_list.set_effects([(fx.display_name, fx.enabled, fx.open) for fx in track.fx])
+        if self.fx_badge.isChecked() != track.fx_enabled:
+            self.fx_badge.blockSignals(True)
+            self.fx_badge.setChecked(track.fx_enabled)
+            self.fx_badge.blockSignals(False)
+            self.fx_badge.update()
+        if track.processes_live:
+            self.fx_badge._refresh_tooltip(self.fx_badge.isChecked())
+        else:
+            self.fx_badge.setToolTip(f"La piste REAPER « {track.name} » n'est pas armée en "
+                                     "écoute : ses effets ne s'appliquent pas au son.")
+
+    def set_reaper_available(self, available: bool, can_add: bool = True) -> None:
+        """REAPER joignable ? `can_add` : un effet peut être ajouté (la strip a
+        une piste, ou l'app a le droit d'en créer une)."""
+        self.fx_list.set_available(available and can_add)
+        self.fx_badge.setEnabled(available and self._track is not None)
+
+    def configure_effects(self, add_label: str, hint: str, manages_fx: bool,
+                          chain_on_tip: str, chain_off_tip: str) -> None:
+        """Textes de la zone d'effets selon le moteur (REAPER, FL Studio, APO…)."""
+        self.fx_list.set_texts(add_label, hint)
+        self.fx_badge.set_tooltips(chain_on_tip, chain_off_tip)
+
+    def set_fx_abilities(self, movable: bool, measurable: bool) -> None:
+        self.fx_list.set_abilities(movable, measurable)
+
+    def set_fx_costs(self, costs: list[str]) -> None:
+        self.fx_list.set_costs(costs)
+
+    def fx_names(self) -> list[str]:
+        return [fx.display_name for fx in self._track.fx] if self._track is not None else []
+
+    def set_fx_hint(self, hint: str) -> None:
+        self.fx_list.set_hint(hint)
+
+    def set_latency(self, ms: float | None, per_fx: list[float | None] | None = None) -> None:
+        """Latence des plugins actifs de la strip (None : inconnue)."""
+        if per_fx is not None:
+            self.fx_list.set_latencies(per_fx)
+        if ms is None or ms < 0.05:
+            self.latency_label.hide()
+            return
+        self.latency_label.setText(f"+{ms:.1f} ms")
+        self.latency_label.setProperty("slow", ms >= 3.0)
+        self.latency_label.style().unpolish(self.latency_label)
+        self.latency_label.style().polish(self.latency_label)
+        self.latency_label.setToolTip("Délai ajouté à la voix par les plugins actifs de cette strip "
+                                      "(en plus des tampons audio)")
+        self.latency_label.show()
+
+    def fx_name(self, fx_index: int) -> str:
+        if self._track is not None and 0 <= fx_index < len(self._track.fx):
+            return self._track.fx[fx_index].display_name
+        return ""
+
+
+# --------------------------------------------------------------------------- #
 # Strip
 # --------------------------------------------------------------------------- #
-class StripWidget(QFrame):
+class StripWidget(QFrame, EffectsSection):
     gainChanged = Signal(int, float)
     muteToggled = Signal(int, bool)
     routeToggled = Signal(int, int, bool)
@@ -552,48 +672,6 @@ class StripWidget(QFrame):
             self.setStyleSheet(sheet)
 
     # ------------------------------------------------------------ sections
-    def _build_fx_section(self) -> QFrame:
-        section = make_section()
-        section.setParent(self)
-        box = QVBoxLayout(section)
-        box.setContentsMargins(5, 5, 5, 5)
-        box.setSpacing(4)
-
-        header = QHBoxLayout()
-        header.setContentsMargins(2, 0, 0, 0)
-        self.fx_title = QLabel("Effets")
-        self.fx_title.setObjectName("sectionTitle")
-        header.addWidget(self.fx_title)
-        header.addStretch(1)
-        self.latency_label = QLabel()
-        self.latency_label.setObjectName("latencyLabel")
-        self.latency_label.hide()
-        header.addWidget(self.latency_label)
-        self.fx_badge = FxBadge()
-        self.fx_badge.clicked.connect(lambda: self.chainToggled.emit(self.index, self.fx_badge.isChecked()))
-        header.addWidget(self.fx_badge)
-        box.addLayout(header)
-
-        self.fx_list = FxList()
-        self.fx_list.strip_index = self.index
-        self.fx_list.addRequested.connect(lambda: self.fxAddRequested.emit(self.index))
-        self.fx_list.openRequested.connect(lambda i: self.fxOpenRequested.emit(self.index, i))
-        self.fx_list.bypassRequested.connect(lambda i, on: self.fxBypassRequested.emit(self.index, i, on))
-        self.fx_list.removeRequested.connect(lambda i: self.fxRemoveRequested.emit(self.index, i))
-        self.fx_list.measureRequested.connect(lambda i: self.fxMeasureRequested.emit(self.index, i))
-        self.fx_list.moveRequested.connect(
-            lambda strip, i, gap, copy: self.fxMoveRequested.emit(strip, i, self.index, gap, copy))
-        scroll = QScrollArea()
-        scroll.setObjectName("fxScroll")
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        scroll.setWidget(self.fx_list)
-        scroll.viewport().setAutoFillBackground(False)
-        self.fx_list.setAutoFillBackground(False)
-        box.addWidget(scroll, 1)
-        return section
-
     def _build_routing_section(self, labels: list[str]) -> QFrame:
         section = make_section()
         section.setParent(self)
@@ -789,71 +867,6 @@ class StripWidget(QFrame):
     def set_levels(self, levels: tuple[float, float]) -> None:
         self.vu.set_levels(levels)
         self.clip.set_lit(self.vu.is_clipping())
-
-    def set_track(self, track: TrackInfo | None) -> None:
-        """Piste REAPER de la strip (None : aucune piste du projet n'écoute ses canaux)."""
-        self._track = track
-        if track is None:
-            self.fx_list.set_effects([])
-            self.fx_badge.setEnabled(False)
-            self.fx_badge.setToolTip("Aucune piste REAPER pour cette strip : "
-                                     "ajoute un effet pour en créer une.")
-            return
-        self.fx_list.set_effects([(fx.display_name, fx.enabled, fx.open) for fx in track.fx])
-        if self.fx_badge.isChecked() != track.fx_enabled:
-            self.fx_badge.blockSignals(True)
-            self.fx_badge.setChecked(track.fx_enabled)
-            self.fx_badge.blockSignals(False)
-            self.fx_badge.update()
-        if track.processes_live:
-            self.fx_badge._refresh_tooltip(self.fx_badge.isChecked())
-        else:
-            self.fx_badge.setToolTip(f"La piste REAPER « {track.name} » n'est pas armée en "
-                                     "écoute : ses effets ne s'appliquent pas au son.")
-
-    def set_reaper_available(self, available: bool, can_add: bool = True) -> None:
-        """REAPER joignable ? `can_add` : un effet peut être ajouté (la strip a
-        une piste, ou l'app a le droit d'en créer une)."""
-        self.fx_list.set_available(available and can_add)
-        self.fx_badge.setEnabled(available and self._track is not None)
-
-    def configure_effects(self, add_label: str, hint: str, manages_fx: bool,
-                          chain_on_tip: str, chain_off_tip: str) -> None:
-        """Textes de la zone d'effets selon le moteur (REAPER, FL Studio, APO…)."""
-        self.fx_list.set_texts(add_label, hint)
-        self.fx_badge.set_tooltips(chain_on_tip, chain_off_tip)
-
-    def set_fx_abilities(self, movable: bool, measurable: bool) -> None:
-        self.fx_list.set_abilities(movable, measurable)
-
-    def set_fx_costs(self, costs: list[str]) -> None:
-        self.fx_list.set_costs(costs)
-
-    def fx_names(self) -> list[str]:
-        return [fx.display_name for fx in self._track.fx] if self._track is not None else []
-
-    def set_fx_hint(self, hint: str) -> None:
-        self.fx_list.set_hint(hint)
-
-    def set_latency(self, ms: float | None, per_fx: list[float | None] | None = None) -> None:
-        """Latence des plugins actifs de la strip (None : inconnue)."""
-        if per_fx is not None:
-            self.fx_list.set_latencies(per_fx)
-        if ms is None or ms < 0.05:
-            self.latency_label.hide()
-            return
-        self.latency_label.setText(f"+{ms:.1f} ms")
-        self.latency_label.setProperty("slow", ms >= 3.0)
-        self.latency_label.style().unpolish(self.latency_label)
-        self.latency_label.style().polish(self.latency_label)
-        self.latency_label.setToolTip("Délai ajouté à la voix par les plugins actifs de cette strip "
-                                      "(en plus des tampons audio)")
-        self.latency_label.show()
-
-    def fx_name(self, fx_index: int) -> str:
-        if self._track is not None and 0 <= fx_index < len(self._track.fx):
-            return self._track.fx[fx_index].display_name
-        return ""
 
     def strip_name(self) -> str:
         return self.name.text()

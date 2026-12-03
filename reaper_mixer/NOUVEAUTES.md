@@ -4,6 +4,14 @@ effets, REAPER, FL Studio ou Equalizer APO. REKA se met ensuite à jour toute se
 
 ## Prochaine version
 
+- **Vue Mixes, façon Elgato Wave Link** (optionnelle) : au premier lancement, REKA te demande
+  ton interface, la **Console** habituelle ou les **Mixes**. Dans les Mixes, chaque source a
+  **un curseur par mix** (Monitor, Mic Out, Discord, Obs) et un bouton pour l'envoyer ou la
+  retirer de chaque mix ; un panneau règle le **volume et le Muet de chaque mix**. Curseurs
+  liables (🔗), effets, Muet et Apps sur chaque colonne. La vue garde ton style d'interface,
+  ton thème et tes couleurs. Interrupteur **Console | Mixes** dans le Master, réglages dans
+  ⚙ → Interface (mix affichés, me demander à chaque démarrage). Sur Banana : un curseur par
+  source et des boutons par mix.
 - **Styles d'interface** : nouvel onglet ⚙ → Interface. Toute la console change de forme, pas
   seulement de couleur : **Cantabile** (gris plats, angles nets, canaux en lignes façon rack),
   **Lecteur 2000** (métal en relief, afficheurs LCD verts, boutons chromés, égaliseur animé dans
