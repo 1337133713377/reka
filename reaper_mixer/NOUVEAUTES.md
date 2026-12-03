@@ -9,7 +9,8 @@ effets, REAPER, FL Studio ou Equalizer APO. REKA se met ensuite à jour toute se
   (entrées reliées à Monitor, Mic Out, Discord et Obs par des câbles à tirer ou couper),
   **effets par entrée**, **journal des actions**, **presets**, « Mute tout » et redémarrage
   du moteur audio, avec un accent violet et un fond d'écran au choix. On passe de l'un à
-  l'autre à tout moment (pill **Écran Pulse** du Master, Paramètres → Console REKA).
+  l'autre à tout moment dans les réglages (⚙ → Interface → **Écran principal**, ou
+  Paramètres sur Pulse) ou avec la pill **Écran Pulse** du Master.
   `REKA.exe --view pulse` saute la question.
 - **Styles d'interface** : nouvel onglet ⚙ → Interface. Toute la console change de forme, pas
   seulement de couleur : **Cantabile** (gris plats, angles nets, canaux en lignes façon rack),

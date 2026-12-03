@@ -93,7 +93,7 @@ def test_view_option_is_parsed():
 # --------------------------------------------------------------------------- #
 # Bascule à chaud dans la fenêtre
 # --------------------------------------------------------------------------- #
-def test_master_button_opens_pulse_and_settings_bring_the_console_back(mixer, qapp):
+def test_master_button_opens_pulse_and_pulse_settings_bring_the_console_back(mixer, qapp):
     window, vm, _reaper = mixer
     assert window.view() == interfaces.CONSOLE and window.pulse is None
     assert window.views.currentWidget() is window.background
@@ -107,8 +107,12 @@ def test_master_button_opens_pulse_and_settings_bring_the_console_back(mixer, qa
     pulse = window.pulse
     vm.set_gain(0, -12.0)                      # la console continue de suivre le moteur derrière
     pump(qapp, 0.2)
-    pulse.settings.console_button.click()
+    choice = pulse.settings.view_choice
+    assert choice.currentData() == interfaces.PULSE
+    choice.setCurrentIndex(choice.findData(interfaces.CONSOLE))
+    choice.activated.emit(choice.currentIndex())
     pump(qapp, 0.2)
+    assert choice.currentData() == interfaces.PULSE          # prête pour le prochain passage sur Pulse
     assert window.view() == interfaces.CONSOLE
     assert window.views.currentWidget() is window.background
     assert window._cfg["ui"]["view"] == interfaces.CONSOLE
@@ -137,3 +141,58 @@ def test_toasts_are_mirrored_in_the_pulse_journal(mixer, qapp):
     window.toast.show_message("Projet enregistré")
     pump(qapp, 0.05)
     assert any("Projet enregistré" in line for line in window.pulse.log_model.lines())
+
+
+def test_console_settings_choose_the_main_screen(mixer, qapp):
+    """⚙ → Interface → Écran principal : la fenêtre bascule tout de suite, dans les deux sens."""
+    from ui.settings_dialog import SettingsDialog
+
+    window, vm, reaper = mixer
+    dialog = SettingsDialog(window._cfg, window._processes, reaper, vm, window, persist=False)
+    dialog.viewChanged.connect(window.set_view)
+    dialog.show_tab("Interface")
+    assert dialog.view_radios[interfaces.CONSOLE].isChecked()
+    assert not dialog.ask_view.isChecked()
+
+    dialog.view_radios[interfaces.PULSE].click()
+    pump(qapp, 0.2)
+    assert window.view() == interfaces.PULSE
+    assert window.views.currentWidget() is window.pulse
+    assert window._cfg["ui"]["view"] == interfaces.PULSE
+
+    dialog.ask_view.setChecked(True)
+    assert window._cfg["ui"]["ask_view_on_start"] is True
+
+    dialog.view_radios[interfaces.CONSOLE].click()
+    pump(qapp, 0.2)
+    assert window.view() == interfaces.CONSOLE
+    assert window.views.currentWidget() is window.background
+    dialog.close()
+
+
+def test_console_settings_show_the_current_screen(pulse_cfg, qapp):
+    """Ouvertes depuis l'écran Pulse (Réglages détaillés), les réglages cochent « Écran Pulse »."""
+    from core.demo import DemoReaper, DemoVoicemeeter
+    from ui.settings_dialog import SettingsDialog
+
+    dialog = SettingsDialog(pulse_cfg, None, DemoReaper(pulse_cfg), DemoVoicemeeter(pulse_cfg), persist=False)
+    assert dialog.view_radios[interfaces.PULSE].isChecked()
+    assert set(dialog.view_radios) == set(interfaces.VIEWS)
+    dialog.close()
+
+
+def test_main_window_wires_the_settings_choice(mixer, qapp, monkeypatch):
+    """open_settings relie le choix d'écran des réglages à la fenêtre."""
+    from ui import main_window
+
+    window, _vm, _reaper = mixer
+
+    def fake_exec(dialog):
+        dialog.view_radios[interfaces.PULSE].click()
+        return 1
+
+    monkeypatch.setattr(main_window.SettingsDialog, "exec", fake_exec)
+    window.open_settings()
+    pump(qapp, 0.2)
+    assert window.view() == interfaces.PULSE
+    assert window.views.currentWidget() is window.pulse
