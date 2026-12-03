@@ -4,8 +4,9 @@ l'écran Pulse (patchbay, effets par entrée, journal), repris de VoiceConnector
 
 Affiché au premier lancement après le choix des moteurs, puis à chaque
 démarrage si « Me demander à chaque démarrage » est coché. On change aussi
-d'écran à chaud : bouton « Écran Pulse » du Master, ou Paramètres → Console REKA
-sur l'écran Pulse. `REKA.exe --view pulse` (ou console) saute la question.
+d'écran à chaud : ⚙ → Interface → Écran principal, bouton « Écran Pulse » du
+Master, ou Paramètres → Écran principal sur l'écran Pulse.
+`REKA.exe --view pulse` (ou console) saute la question.
 """
 
 from __future__ import annotations
@@ -23,13 +24,6 @@ from ui.setup_dialog import DIALOG_WIDTH, TEXT_WIDTH, _wrapped
 
 log = logging.getLogger(__name__)
 
-DESCRIPTIONS = {
-    interfaces.CONSOLE: "Les strips de Voicemeeter côte à côte, faders, VU-mètres, effets et "
-                        "Master — l'interface REKA de toujours, avec ses styles et ses thèmes.",
-    interfaces.PULSE: "Un seul écran : patchbay (entrées reliées aux sorties par des câbles), "
-                      "effets par entrée, journal des actions, presets, « Mute tout » et "
-                      "redémarrage du moteur audio. Accent violet, fond d'écran au choix.",
-}
 
 
 class ViewDialog(QDialog):
@@ -57,8 +51,9 @@ class ViewDialog(QDialog):
         header.addStretch(1)
         layout.addLayout(header)
         layout.addWidget(_wrapped(
-            "Tu pourras passer de l'un à l'autre à tout moment : bouton « Écran Pulse » du Master, "
-            "ou Paramètres → Console REKA sur l'écran Pulse.", DIALOG_WIDTH - 36))
+            "Tu pourras changer à tout moment dans les réglages (⚙ → Interface → Écran principal, "
+            "ou Paramètres sur l'écran Pulse), ou avec le bouton « Écran Pulse » du Master.",
+            DIALOG_WIDTH - 36))
 
         group = QGroupBox("Écran principal")
         box = QVBoxLayout(group)
@@ -73,7 +68,7 @@ class ViewDialog(QDialog):
             self.view_group.addButton(radio)
             self.view_radios[key] = radio
             box.addWidget(radio)
-            box.addWidget(_wrapped(DESCRIPTIONS[key], TEXT_WIDTH, 24))
+            box.addWidget(_wrapped(interfaces.VIEW_DESCRIPTIONS[key], TEXT_WIDTH, 24))
         layout.addWidget(group)
 
         self.ask_check = QCheckBox("Me demander à chaque démarrage")

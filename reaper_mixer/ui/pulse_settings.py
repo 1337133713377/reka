@@ -238,14 +238,24 @@ class SettingsPage(pages.Page):
         self._searching = bool(query)
 
     # ------------------------------------------------------------- GÉNÉRAL
+    def _on_view_choice(self) -> None:
+        view = self.view_choice.currentData()
+        # Cette page n'existe que sur l'écran Pulse : au retour, elle doit le montrer
+        self.view_choice.setCurrentIndex(self.view_choice.findData(interfaces.PULSE))
+        if view != interfaces.PULSE:
+            self._ctl.switch_view(view)
+
     def _build_app(self, section: str) -> None:
         card, box = self._card(section, "ÉCRAN PRINCIPAL")
-        self.console_button = _button(f"CONSOLE {config.APP_NAME}",
-                                      lambda: self._ctl.switch_view(interfaces.CONSOLE))
-        self._row(section, card, box, f"Console {config.APP_NAME}",
-                  f"Revenir à la console d'origine de {config.APP_NAME} (strips, styles d'interface, thèmes). "
-                  "Le bouton « Écran Pulse » de son Master ramène ici.",
-                  self.console_button, "console reka vue interface strips")
+        self.view_choice = QComboBox()
+        for key in (interfaces.PULSE, interfaces.CONSOLE):
+            self.view_choice.addItem(interfaces.VIEWS[key], key)
+        self.view_choice.setMinimumWidth(260)
+        self.view_choice.activated.connect(lambda _row: self._on_view_choice())
+        self._row(section, card, box, "Écran principal",
+                  f"Écran Pulse, ou la console d'origine de {config.APP_NAME} (strips, styles d'interface, "
+                  "thèmes). Le bouton « Écran Pulse » de son Master ramène ici.",
+                  self.view_choice, "console reka pulse vue écran interface strips")
         self.ask_view_check = QCheckBox("Activé")
         self.ask_view_check.setChecked(bool(self._ctl.get_option("ui", "ask_view_on_start", False)))
         self.ask_view_check.toggled.connect(

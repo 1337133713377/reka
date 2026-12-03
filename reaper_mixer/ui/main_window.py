@@ -976,6 +976,7 @@ class MainWindow(QMainWindow):
         dialog.restartRequested.connect(lambda: restart.append(True))
         dialog.restartRequested.connect(dialog.accept)
         dialog.discordChanged.connect(self.apply_discord)
+        dialog.viewChanged.connect(self.set_view)
 
         def export_done(ok: bool, message: str) -> None:
             if isValid(dialog):       # réglages fermés entre-temps : message dans la console
@@ -1070,7 +1071,8 @@ class MainWindow(QMainWindow):
         return self._view
 
     def set_view(self, view: str) -> None:
-        """Change d'écran (bouton « Écran Pulse » du Master, Paramètres de Pulse) et le retient."""
+        """Change d'écran (⚙ → Interface, bouton « Écran Pulse » du Master, Paramètres
+        de Pulse) et le retient."""
         view = interfaces.choice(view, interfaces.VIEWS, interfaces.DEFAULT_VIEW)
         self._cfg.setdefault("ui", {})["view"] = view
         if view != self._view:
