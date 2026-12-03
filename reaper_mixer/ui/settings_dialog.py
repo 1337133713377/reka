@@ -4,9 +4,8 @@ Réglages de REKA, en onglets :
                  chemins des moteurs, export / import de toute la config
   - Audio      : carte son de REAPER, affichage des moteurs, options
   - Interface  : style de toute la console (REKA, Cantabile, Lecteur 2000,
-                 Minimal) avec aperçu, vue (console ou Mixes façon Wave Link)
-                 et mix affichés, densité, orientation des strips, animations,
-                 couleurs du style ou les siennes (mode mixte)
+                 Minimal) avec aperçu, densité, orientation des strips,
+                 animations, couleurs du style ou les siennes (mode mixte)
   - Apparence  : thèmes prédéfinis (par catégorie, au hasard), thème de
                  couleur, image d'arrière-plan, transparence des panneaux, fenêtre
   - Couleurs   : couleur de chaque élément (knobs, Muet, VU…), pour toute
@@ -37,7 +36,7 @@ from PySide6.QtWidgets import (QAbstractButton, QButtonGroup, QCheckBox, QColorD
 from core import backup, config, discord_rpc
 from core.process_manager import is_blank_project
 from core.effects import HOST_APO, HOST_FLSTUDIO, HOST_REAPER, HOSTS, host_kind
-from core.voicemeeter_ctrl import DEFAULT_ROUTING, EDITIONS, edition, strip_map
+from core.voicemeeter_ctrl import EDITIONS, edition, strip_map
 from ui import interface_preview, interfaces, styles
 from ui.listen_panel import ListenPanel
 from ui.project_dialog import default_project
@@ -778,36 +777,6 @@ class SettingsDialog(QDialog):
         group = QGroupBox("Disposition")
         form = QFormLayout(group)
         ui_cfg = self._cfg.get("ui", {})
-        # Vue : console REKA ou Mixes (façon Wave Link), avec les mix affichés
-        self.view_choice = self._style_combo(interfaces.VIEWS, interfaces.view(ui_cfg), "view")
-        self.view_choice.currentIndexChanged.connect(lambda _i: self._show_view_options())
-        form.addRow("Vue", self.view_choice)
-        routing = self._cfg.get("voicemeeter", {}).get("routing", DEFAULT_ROUTING)
-        labels = [route.get("label", route.get("bus", "?")) for route in routing]
-        shown = interfaces.shown_mixes(ui_cfg, len(labels))
-        row = QHBoxLayout()
-        row.setSpacing(10)
-        self.mix_checks: list[QCheckBox] = []
-        for route, label in enumerate(labels):
-            check = QCheckBox(label)
-            check.setChecked(route in shown)
-            check.toggled.connect(lambda _on, c=check: self._on_mix_shown(c))
-            row.addWidget(check)
-            self.mix_checks.append(check)
-        row.addStretch(1)
-        self.mixes_row = QWidget()
-        self.mixes_row.setLayout(row)
-        row.setContentsMargins(0, 0, 0, 0)
-        form.addRow("Mix affichés", self.mixes_row)
-        self.ask_view = QCheckBox("Me demander la vue à chaque démarrage")
-        self.ask_view.setChecked(bool(ui_cfg.get("ask_view_on_start", False)))
-        self.ask_view.toggled.connect(lambda on: self._set_ui("ask_view_on_start", bool(on)))
-        form.addRow("", self.ask_view)
-        form.addRow(_hint("Mixes, façon Elgato Wave Link : une colonne par source avec un curseur par "
-                          "mix (le niveau envoyé vers Monitor, Mic Out, Discord, Obs…) et, à droite, "
-                          "le volume de chaque mix. L'interrupteur Console | Mixes du Master passe "
-                          "de l'une à l'autre."))
-        self._show_view_options()
         self.density_choice = self._style_combo(
             {key: name for key, (name, _f) in interfaces.DENSITIES.items()},
             interfaces.choice(ui_cfg.get("density"), interfaces.DENSITIES,
@@ -824,24 +793,9 @@ class SettingsDialog(QDialog):
                               interfaces.DEFAULT_ANIMATIONS), "animations")
         form.addRow("Animations", self.animations_choice)
         form.addRow(_hint("Compacte resserre les marges ; aérée laisse respirer. Horizontale range "
-                          "chaque canal sur une ligne, fader et VU couchés (console seulement). "
-                          "Animations : pulsation du badge, fondu des messages, knob du casque, "
-                          "égaliseur du Lecteur 2000."))
+                          "chaque canal sur une ligne, fader et VU couchés. Animations : pulsation "
+                          "du badge, fondu des messages, knob du casque, égaliseur du Lecteur 2000."))
         return group
-
-    def _on_mix_shown(self, check: QCheckBox) -> None:
-        """Mix affichés dans la vue Mixes ; il en reste toujours au moins un."""
-        shown = [route for route, box in enumerate(self.mix_checks) if box.isChecked()]
-        if not shown:
-            check.blockSignals(True)
-            check.setChecked(True)
-            check.blockSignals(False)
-            return
-        everything = len(shown) == len(self.mix_checks)
-        self._set_ui("mixes_shown", [] if everything else shown)
-
-    def _show_view_options(self) -> None:
-        self.mixes_row.setEnabled(self.view_choice.currentData() == interfaces.MIXES)
 
     def _mix_group(self) -> QGroupBox:
         group = QGroupBox("Couleurs")

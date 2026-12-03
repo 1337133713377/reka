@@ -81,41 +81,10 @@ sur son insert (désactivable dans ⚙ → Options).
 | Bouton Projet | projet REAPER ouvert, clic pour en changer ; FL Studio / Equalizer APO : l'ouvrir |
 | Bouton – (Master) | réduire REKA (barre des tâches, ou zone de notification si activé) |
 | Bouton ⚙ (Master) | réglages : Général, Canaux, Audio, Apparence, Couleurs, Discord, À propos |
-| Console \| Mixes (Master) | passe de la console à la vue Mixes (façon Elgato Wave Link) et inversement |
 
 `REKA.exe --demo` ouvre la console avec des moteurs simulés (sans Voicemeeter ni REAPER)
 pour la découvrir ; `--demo --host flstudio` (ou `apo`, `none`) montre les autres moteurs
-d'effets. `--view mixes` (ou `console`) démarre dans cette vue sans la demander, en démo
-comme en vrai.
-
-## Vue Mixes (façon Elgato Wave Link)
-
-Au premier lancement, après le choix des moteurs, REKA demande **la vue** : la **Console**
-(une strip par entrée, la vue habituelle) ou les **Mixes**, inspirés d'Elgato Wave Link.
-Chaque vue a un aperçu réel, dessiné dans ton style d'interface, ton thème et tes couleurs.
-Ceux qui utilisaient déjà REKA voient cette question une fois, à la mise à jour.
-
-Dans la vue Mixes, chaque source a sa colonne :
-
-- **un curseur par mix** (Monitor, Mic Out, Discord, Obs : les knobs de routing) qui règle
-  le niveau envoyé dans ce mix (`Strip[i].GainLayer[j]` de Voicemeeter Potato), avec son
-  VU-mètre ;
-- **un bouton par mix** dessous : envoyer la source dans ce mix ou l'en retirer (routing
-  A1…B3, comme un clic sur le knob) ;
-- le knob en haut règle le volume de la source, **🔗** lie ses curseurs (en bouger un déplace
-  les autres du même écart), et **Muet**, **Effets** et **Apps** marchent comme sur la strip.
-
-À droite, le panneau **Mixes** règle le **volume et le Muet de chaque mix** (le bus de
-Voicemeeter de chaque knob, `Bus[i].Gain` / `Bus[i].Mute`) avec son niveau de sortie. Le mix
-du casque (`headphone_bus`, A1 par défaut) est le même réglage que le knob Casque du Master.
-
-Avec **Banana**, qui n'a pas de niveaux d'envoi, chaque source a un seul curseur (son volume)
-et les mix se choisissent avec les boutons.
-
-On change de vue à tout moment avec l'interrupteur **Console | Mixes** du Master, ou dans
-⚙ → **Interface** → *Vue*. On y choisit aussi les **mix affichés** et on peut cocher
-*Me demander la vue à chaque démarrage*. Config : `ui.view` (`console` / `mixes`),
-`ui.mixes_shown`, `ui.mix_links`, `ui.ask_view_on_start`.
+d'effets.
 
 ## Moteurs d'effets : REAPER, REKA (intégré), FL Studio, Equalizer APO ou aucun
 

@@ -4,8 +4,7 @@ REKA — point d'entrée.
 Séquence de démarrage :
   1. Lecture de config.json (défauts + copie utilisateur dans %APPDATA%) ;
      au premier lancement, menu de sélection de l'édition de Voicemeeter et
-     du moteur d'effets (REAPER, FL Studio, Equalizer APO ou aucun), puis
-     choix de la vue (Console, ou Mixes façon Elgato Wave Link) ; si
+     du moteur d'effets (REAPER, FL Studio, Equalizer APO ou aucun) ; si
      demandé, choix du projet REAPER à ouvrir
   2. Lancement + masquage de Voicemeeter (Potato ou Banana)
   3. Moteur d'effets : REAPER (pont Lua installé, puis lancement + masquage
@@ -25,7 +24,6 @@ Options :
   --demo            interface avec des moteurs simulés (sans Voicemeeter ni REAPER)
   --host MOTEUR     en démo : moteur d'effets à simuler (reaper, flstudio, apo, none)
   --setup           ouvre le menu de sélection des moteurs avant de démarrer
-  --view VUE        démarre dans la vue « console » ou « mixes » (sans la demander)
   --selftest IMAGE  rend la console en démo dans IMAGE puis quitte (vérif de build)
 """
 
@@ -684,7 +682,6 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--demo", action="store_true")
     parser.add_argument("--host", choices=("reaper", "reka", "flstudio", "apo", "none"))
     parser.add_argument("--setup", action="store_true")
-    parser.add_argument("--view", choices=tuple(interfaces.VIEWS))
     parser.add_argument("--selftest", metavar="IMAGE")
     parser.add_argument("--restart", action="store_true")  # relance depuis les réglages
     args, _qt_args = parser.parse_known_args(argv[1:])
@@ -739,8 +736,8 @@ def run_demo(app: QApplication, cfg: dict, selftest: str | None, host: str | Non
 
 def run_selftest(app: QApplication, cfg: dict, window: MainWindow, vm, reaper, processes,
                  image: Path) -> int:
-    """Vérifie qu'un build fonctionne : polices, rendu de la console (et de la vue
-    Mixes) et des dialogues. Écrit IMAGE (+ _reglages / _vst…) et un rapport IMAGE.txt."""
+    """Vérifie qu'un build fonctionne : polices, rendu de la console et des
+    dialogues. Écrit IMAGE (+ _reglages / _vst) et un rapport IMAGE.txt."""
     from ui.project_dialog import ProjectDialog
     from ui.settings_dialog import SettingsDialog
     from ui.vst_dialog import VstDialog
@@ -817,8 +814,6 @@ def run_selftest(app: QApplication, cfg: dict, window: MainWindow, vm, reaper, p
 
     # Mises à jour : infos du build embarquées, fenêtre de mise à jour, accès en ligne
     problems.extend(_selftest_updates(report, window, pump, capture, image))
-    # Vue Mixes (façon Wave Link) et fenêtre de choix de la vue
-    problems.extend(_selftest_mixes(cfg, window, pump, capture, image))
 
     # Thème de couleur appliqué à chaud (violet), puis retour au thème d'origine
     ui_cfg = cfg.setdefault("ui", {})
@@ -859,36 +854,6 @@ def run_selftest(app: QApplication, cfg: dict, window: MainWindow, vm, reaper, p
     image.with_suffix(".txt").write_text("\n".join(report) + "\n", encoding="utf-8")
     log.info("Auto-test : %s", " | ".join(report))
     return 1 if problems else 0
-
-
-def _selftest_mixes(cfg: dict, window: MainWindow, pump, capture, image: Path) -> list[str]:
-    """Vue Mixes : une colonne par source et le panneau des mix, puis retour à la vue
-    d'origine ; fenêtre « Choisis ton interface » avec ses deux aperçus."""
-    from ui.view_dialog import ViewDialog
-
-    problems = []
-    previous = window.view()
-    window.set_view(interfaces.MIXES)
-    pump(0.6)
-    mixes = window.mixes
-    if mixes is None or not mixes.isVisible() or len(mixes.cards) != len(window.strips):
-        problems.append("vue Mixes non affichée")
-    elif mixes.panel.isHidden() or not mixes.panel.isVisible():
-        problems.append("panneau des mix absent de la vue Mixes")
-    else:
-        capture(image.with_name(f"{image.stem}_mixes{image.suffix}"), window)
-    window.set_view(previous)
-    pump(0.1)
-    if window.view() != previous:
-        problems.append("retour à la vue d'origine impossible")
-    dialog = ViewDialog({**cfg, "ui": dict(cfg.get("ui", {}))}, window)
-    dialog.show()
-    pump(0.3)
-    if not all(card.has_preview() for card in dialog.cards.values()):
-        problems.append("aperçus du choix de la vue absents")
-    capture(image.with_name(f"{image.stem}_vue{image.suffix}"), dialog)
-    dialog.hide()
-    return problems
 
 
 def _selftest_app_volume(report: list[str]) -> list[str]:
@@ -995,8 +960,6 @@ def main() -> int:
     styles.apply_theme(app, float(ui_cfg.get("panel_opacity", 1.0)), ui_cfg.get("theme"))
 
     if args.demo or args.selftest:
-        if args.view:
-            cfg.setdefault("ui", {})["view"] = args.view
         return run_demo(app, cfg, args.selftest, args.host)
 
     # Une seule instance : deux consoles se disputeraient Voicemeeter et REAPER.
@@ -1016,25 +979,13 @@ def main() -> int:
         QTimer.singleShot(OLD_EXE_RETRY_MS, cleanup_previous)
 
     # Premier lancement (ou --setup) : édition de Voicemeeter et moteur d'effets
-    first_launch = not cfg.get("setup_done", False)
-    if args.setup or first_launch:
+    if args.setup or not cfg.get("setup_done", False):
         from ui.setup_dialog import SetupDialog
 
         dialog = SetupDialog(cfg, first_run=not args.setup)
         if not dialog.exec():
             lock.unlock()
             return 0
-        save_config_quietly(cfg)
-    # Vue de la console : imposée (--view), ou demandée au premier lancement (une fois aux
-    # utilisateurs qui n'ont jamais choisi) et à chaque démarrage si c'est réglé ainsi
-    ui_cfg = cfg.setdefault("ui", {})
-    if args.view:
-        ui_cfg["view"] = args.view
-        save_config_quietly(cfg)
-    elif not args.restart and interfaces.should_ask_view(ui_cfg):   # pas après « Redémarrer »
-        from ui.view_dialog import ViewDialog
-
-        ViewDialog(cfg, first_run=first_launch).exec()
         save_config_quietly(cfg)
 
     mixer = MixerApp(app, cfg, log_path)

@@ -4,7 +4,6 @@ pour afficher Voicemeeter / REAPER, knob du casque (bus A1) avec son
 interpolation douce et les pastilles de l'écoute au casque (EQ, 3D),
 musique en cours (pochette, précédent / pause / suivant), VU-mètre master.
 Style « Lecteur 2000 » : égaliseur visuel animé, au rythme du son.
-Sous le titre, l'interrupteur Console | Mixes change la disposition de la console.
 """
 
 from __future__ import annotations
@@ -594,77 +593,6 @@ class NeedleMeter(QWidget):
             p.drawLine(pivot + d * 12, pivot + d * (radius - 3))
 
 
-class ViewSwitch(QWidget):
-    """Interrupteur à deux positions « Console | Mixes » (Master)."""
-
-    viewRequested = Signal(str)
-
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self._view = interfaces.DEFAULT_VIEW
-        self._hover: str | None = None
-        self.setFixedHeight(22)
-        self.setMouseTracking(True)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setToolTip("Disposition de la console : strips (Console) ou un curseur par mix "
-                        "(Mixes, façon Wave Link)")
-
-    def view(self) -> str:
-        return self._view
-
-    def set_view(self, view: str) -> None:
-        if view != self._view:
-            self._view = view
-            self.update()
-
-    def _segments(self) -> list[tuple[str, QRectF]]:
-        half = self.width() / 2
-        return [(interfaces.CONSOLE, QRectF(0, 0, half, self.height())),
-                (interfaces.MIXES, QRectF(half, 0, self.width() - half, self.height()))]
-
-    def _at(self, x: float) -> str:
-        return interfaces.CONSOLE if x < self.width() / 2 else interfaces.MIXES
-
-    def paintEvent(self, _event) -> None:  # noqa: N802
-        p = QPainter(self)
-        styles.smooth(p)
-        outer = QRectF(0.5, 0.5, self.width() - 1, self.height() - 1)
-        p.setPen(QPen(QColor(styles.BORDER_COLUMN), 1))
-        p.setBrush(QColor(styles.BG_DEEP))
-        styles.draw_box(p, outer, 7, sunken=True)
-        p.setFont(styles.font(10, QFont.Weight.DemiBold))
-        for key, rect in self._segments():
-            active = key == self._view
-            inner = rect.adjusted(2, 2, -2, -2)
-            if active:
-                p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(QColor(styles.GREEN_NEON))
-                styles.draw_box(p, inner, 5)
-                p.setPen(QColor(styles.ON_ACCENT_DARK))
-            else:
-                p.setPen(QColor(styles.TEXT_PRIMARY if self._hover == key else styles.TEXT_SECONDARY))
-            p.drawText(inner, Qt.AlignmentFlag.AlignCenter, interfaces.VIEW_SHORT[key])
-
-    def mouseMoveEvent(self, event) -> None:  # noqa: N802
-        key = self._at(event.position().x())
-        if key != self._hover:
-            self._hover = key
-            self.update()
-
-    def leaveEvent(self, event) -> None:  # noqa: N802
-        self._hover = None
-        self.update()
-        super().leaveEvent(event)
-
-    def mousePressEvent(self, event) -> None:  # noqa: N802
-        if event.button() != Qt.MouseButton.LeftButton:
-            return
-        key = self._at(event.position().x())
-        if key != self._view:
-            self.set_view(key)
-            self.viewRequested.emit(key)
-
-
 class MasterWidget(QFrame):
     settingsRequested = Signal()
     projectRequested = Signal()
@@ -673,7 +601,6 @@ class MasterWidget(QFrame):
     headphoneChanged = Signal(float)
     engineRequested = Signal(str)        # « voicemeeter » / « reaper » : afficher / cacher
     listenToggled = Signal(str, bool)    # « eq » / « surround » : écoute au casque
-    viewRequested = Signal(str)          # « console » / « mixes » : disposition de la console
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -698,10 +625,6 @@ class MasterWidget(QFrame):
         self.gear.clicked.connect(self.settingsRequested)
         header.addWidget(self.gear)
         layout.addLayout(header)
-
-        self.view_switch = ViewSwitch()
-        self.view_switch.viewRequested.connect(self.viewRequested)
-        layout.addWidget(self.view_switch)
 
         self.badge = ConnectionBadge()
         layout.addWidget(self.badge)
@@ -810,9 +733,6 @@ class MasterWidget(QFrame):
         sheet = styles.panel_style(panel) if panel else ""
         if self.styleSheet() != sheet:
             self.setStyleSheet(sheet)
-
-    def set_view(self, view: str) -> None:
-        self.view_switch.set_view(view)
 
     def set_headphone(self, db: float) -> None:
         self.knob.setValue(db)

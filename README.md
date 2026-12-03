@@ -59,7 +59,7 @@ Ajoute, coupe, règle et **déplace à la souris** tes plugins VST2, VST3 et CLA
 
 ### 🔀 Routing en un clic
 
-Quatre knobs par strip : **Monitor, Mic Out, Discord, Obs**. Un clic pour envoyer, un glisser pour doser. Ou la **vue Mixes, façon Elgato Wave Link** : un curseur par mix.
+Quatre knobs par strip : **Monitor, Mic Out, Discord, Obs**. Un clic pour envoyer, un glisser pour doser.
 
 </td>
 </tr>
@@ -120,7 +120,7 @@ Coupe ton micro dans REKA : le **micro barré s'affiche dans Discord**, et l'inv
 | | Étape | Détail |
 |:-:|---|---|
 | **1** | **Installe les moteurs** | [Voicemeeter Potato](https://vb-audio.com/Voicemeeter/potato.htm) ou [Banana](https://vb-audio.com/Voicemeeter/banana.htm), et pour les effets [REAPER](https://www.reaper.fm/download.php) (ou FL Studio, ou Equalizer APO). |
-| **2** | **Lance REKA** | [Télécharge `REKA.exe`](https://github.com/1337133713377/reka/releases/latest/download/REKA.exe) et ouvre-le. Au premier lancement, tu choisis ton édition de Voicemeeter, ton moteur d'effets et ta vue : **Console** ou **Mixes** (façon Elgato Wave Link). |
+| **2** | **Lance REKA** | [Télécharge `REKA.exe`](https://github.com/1337133713377/reka/releases/latest/download/REKA.exe) et ouvre-le. Au premier lancement, tu choisis ton édition de Voicemeeter et ton moteur d'effets. |
 | **3** | **Branche les effets** *(une seule fois, avec REAPER)* | ⚙ → **Ouvrir les préférences audio de REAPER** → *Audio system* : **ASIO** → pilote : **Voicemeeter Insert Virtual ASIO**. |
 
 > [!TIP]
@@ -284,24 +284,6 @@ processeur. Pour le vrai 7.1 des jeux : *Paramètres son de Windows* → **Voice
   <b>Verre</b> · <b>Hi-fi 70s</b> (noyer, VU à aiguille) · <b>Brutaliste</b> · <b>HUD sci-fi</b>. Et toujours le style <b>REKA</b> d'origine.</sub>
 </p>
 
-### 🎚️ Vue Mixes, façon Elgato Wave Link
-
-Au premier lancement, REKA te demande ton interface : la **Console** habituelle (une strip par entrée) ou les **Mixes**, inspirés d'Elgato Wave Link. Chaque source (micro, musique, appels…) a **un curseur par mix** : Monitor, Mic Out, Discord, Obs. Tu règles ainsi ce que chaque sortie entend, indépendamment. À droite, le panneau **Mixes** règle le volume et le Muet de chaque mix. Les deux vues gardent ton style d'interface, ton thème et tes couleurs.
-
-<p align="center">
-  <img src="docs/vue-mixes.png" alt="Vue Mixes : une colonne par source avec un curseur par mix, le panneau des mix et le Master" width="100%">
-</p>
-
-- **Un bouton par mix** sous chaque colonne : un clic envoie la source dans ce mix ou l'en retire (barré = coupée).
-- **🔗 Lier** : les curseurs d'une source bougent ensemble, du même écart.
-- **Muet**, **Effets** et **Apps** fonctionnent comme dans la console. Le knob en haut de la colonne règle le volume de la source.
-- **Console | Mixes**, en haut du Master, change de vue à tout moment. ⚙ → **Interface** → *Vue* fait de même et choisit les mix affichés. Coche *Me demander à chaque démarrage* pour avoir le choix à chaque lancement.
-- **Banana** n'a pas de niveaux d'envoi : chaque source a un seul curseur, et les mix se choisissent avec les boutons.
-
-<p align="center">
-  <img src="docs/choix-vue.png" alt="Choix de l'interface au premier lancement : Console ou Mixes, avec un aperçu de chacune" width="70%">
-</p>
-
 <details>
 <summary><b>🧩 Régler la disposition</b></summary>
 
@@ -310,7 +292,6 @@ Au premier lancement, REKA te demande ton interface : la **Console** habituelle 
 <img src="docs/reglages-interface.png" alt="Réglages, onglet Interface : les styles avec leur aperçu" width="420" align="right">
 
 - **Densité** : compacte, normale ou aérée.
-- **Vue** : Console ou Mixes (façon Elgato Wave Link), et les mix affichés dans la vue Mixes.
 - **Strips** : verticales (console) ou horizontales (rack, une ligne par canal, fader et VU couchés).
 - **Animations** : activées, réduites (sans pulsation ni fondu) ou désactivées.
 - **Garder mes couleurs** : la forme du style, avec ton thème et tes couleurs par-dessus (mode mixte).

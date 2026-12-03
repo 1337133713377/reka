@@ -12,10 +12,6 @@ S'y ajoutent trois réglages de disposition, indépendants du style :
   - orientation  : strips verticales (console) ou horizontales (rack, en lignes)
   - animations   : activées, réduites ou désactivées
 
-Et la vue (config ui.view) : la console REKA (une strip par entrée) ou la vue
-Mixes, façon Elgato Wave Link (une colonne par source, un curseur par mix),
-proposée au premier lancement. Les deux suivent le style d'interface.
-
 Ce module ne fait que décrire ; styles.py applique (styles.INTERFACE…).
 """
 
@@ -42,14 +38,6 @@ ANIMATIONS = {                 # clé (config ui.animations) → nom affiché
     "off": "Désactivées",
 }
 DEFAULT_ANIMATIONS = "on"
-
-CONSOLE, MIXES = "console", "mixes"
-VIEWS = {                      # clé (config ui.view) → nom affiché
-    CONSOLE: "Console (une strip par entrée)",
-    MIXES: "Mixes (façon Wave Link : un curseur par mix)",
-}
-VIEW_SHORT = {CONSOLE: "Console", MIXES: "Mixes"}
-DEFAULT_VIEW = CONSOLE
 
 
 @dataclass(frozen=True)
@@ -273,27 +261,3 @@ def apply_interface(ui_cfg: dict, key: str) -> bool:
     ui_cfg["orientation"] = chosen.orientation
     ui_cfg["density"] = chosen.density
     return True
-
-
-def view(ui_cfg: dict) -> str:
-    """Vue choisie (console ou mixes) ; la console si rien n'est choisi."""
-    return choice(ui_cfg.get("view"), VIEWS, DEFAULT_VIEW)
-
-
-def should_ask_view(ui_cfg: dict) -> bool:
-    """Le choix de la vue est à proposer au démarrage : jamais fait (premier
-    lancement, ou mise à jour depuis une version sans vue Mixes), ou demandé à
-    chaque démarrage."""
-    return ui_cfg.get("view") not in VIEWS or bool(ui_cfg.get("ask_view_on_start", False))
-
-
-def shown_mixes(ui_cfg: dict, count: int) -> list[int]:
-    """Mix affichés dans la vue Mixes (config ui.mixes_shown : index des knobs de
-    routing) ; tous si la liste est absente, vide ou invalide."""
-    wanted = ui_cfg.get("mixes_shown")
-    if isinstance(wanted, list):
-        shown = sorted({int(i) for i in wanted
-                        if isinstance(i, (int, float)) and not isinstance(i, bool) and 0 <= i < count})
-        if shown:
-            return shown
-    return list(range(count))
