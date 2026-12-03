@@ -9,9 +9,12 @@ Ce que fait le message :
 - titre : version et numéro de build (ou « REKA v0.9.0 est sortie » pour un tag) ;
 - description : ce que change la mise à jour, écrit pour les utilisateurs.
   * Release numérotée : la section correspondante de NOUVEAUTES.md.
-  * Sinon, les commits depuis le build annoncé précédemment. Avec le secret
-    ANTHROPIC_API_KEY, Claude les résume en français simple ; sans lui (ou en
-    cas d'erreur), le message reprend les titres et les puces des commits ;
+  * Sinon, les entrées ajoutées à NOUVEAUTES.md depuis le build annoncé
+    précédemment (gratuit, déjà rédigé pour les utilisateurs).
+  * Si NOUVEAUTES.md n'a pas bougé : les commits qui touchent l'appli. Avec le
+    secret ANTHROPIC_API_KEY (optionnel, payant), Claude les résume ; sinon le
+    message reprend les titres et les puces des commits.
+  * Aucun commit ne touche l'appli (workflow, docs…) : pas d'annonce ;
 - capture de la console prise par l'auto-test du build, lien de téléchargement.
 
 Variables d'environnement :
@@ -74,7 +77,7 @@ def commits_since(previous: str, head: str) -> list[dict]:
                         "app": any(f.startswith(APP_DIR) for f in files)})
     commits.reverse()                                   # du plus ancien au plus récent
     useful = [c for c in commits if c["app"] and not NOISE.match(c["subject"])]
-    return useful or [c for c in commits if not NOISE.match(c["subject"])] or commits
+    return useful or [c for c in commits if c["app"]]
 
 
 # --------------------------------------------------------------------- contenu
@@ -88,6 +91,38 @@ def release_notes(version: str) -> str:
     by_title = {s.split("\n", 1)[0].strip().lower(): s.split("\n", 1)[1].strip()
                 for s in sections if "\n" in s}
     return by_title.get(version.lstrip("v").lower()) or by_title.get("prochaine version", "")
+
+
+NOTES_PATH = "reaper_mixer/NOUVEAUTES.md"
+
+
+def note_entries(text: str) -> list[str]:
+    """Entrées « - … » de NOUVEAUTES.md, chacune sur une ligne (suites recollées)."""
+    entries: list[str] = []
+    for raw in text.splitlines():
+        if raw.startswith("- "):
+            entries.append(raw[2:].strip())
+        elif entries and raw[:1].isspace() and raw.strip():
+            entries[-1] += " " + raw.strip()
+        else:
+            entries.append("") if entries and entries[-1] else None
+    return [e for e in entries if e]
+
+
+def new_notes(previous: str, head: str) -> str:
+    """Entrées de NOUVEAUTES.md ajoutées ou modifiées depuis le build précédent."""
+    if not commit_exists(previous) or previous == head:
+        return ""
+    try:
+        before = git("show", f"{previous}:{NOTES_PATH}")
+    except subprocess.CalledProcessError:
+        before = ""
+    try:
+        after = git("show", f"{head}:{NOTES_PATH}")
+    except subprocess.CalledProcessError:
+        return ""
+    old = set(note_entries(before))
+    return "\n".join(f"• {e}" for e in note_entries(after) if e not in old)
 
 
 def commits_as_text(commits: list[dict]) -> str:
@@ -270,7 +305,14 @@ def main() -> None:
     if os.environ.get("GITHUB_REF_TYPE") == "tag":
         description = release_notes(os.environ.get("GITHUB_REF_NAME", ""))
     if not description:
+        description = new_notes(previous, head)
+        if description:
+            print("Description : entrées ajoutées à NOUVEAUTES.md")
+    if not description:
         commits = commits_since(previous, head)
+        if not commits:          # build identique pour l'utilisateur (workflow, docs…)
+            print("Aucun changement de l'appli depuis le build précédent : pas d'annonce")
+            return
         print(f"{len(commits)} commit(s) depuis {previous[:7] or '(inconnu)'} :",
               *(f"  {c['sha'][:7]} {c['subject']}" for c in commits), sep="\n")
         description = summarize_with_claude(commits) or commits_as_text(commits)
