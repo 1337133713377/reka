@@ -84,6 +84,7 @@
   "ui": {
     "geometry": "",
     "minimize_to_tray": false,
+    "ask_view_on_start": false,
     "show_media": true,
     "show_load": true,
     "background_image": "",

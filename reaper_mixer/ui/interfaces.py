@@ -12,6 +12,11 @@ S'y ajoutent trois réglages de disposition, indépendants du style :
   - orientation  : strips verticales (console) ou horizontales (rack, en lignes)
   - animations   : activées, réduites ou désactivées
 
+Et l'écran principal (config ui.view) : la console de REKA, ou l'écran « Pulse »
+repris de VoiceConnector (patchbay à câbles, mixeur, matrice, effets, presets,
+journal). Proposé au premier lancement, puis à chaque démarrage si
+ui.ask_view_on_start est coché.
+
 Ce module ne fait que décrire ; styles.py applique (styles.INTERFACE…).
 """
 
@@ -261,3 +266,19 @@ def apply_interface(ui_cfg: dict, key: str) -> bool:
     ui_cfg["orientation"] = chosen.orientation
     ui_cfg["density"] = chosen.density
     return True
+
+
+# --- Écran principal ---------------------------------------------------------
+CONSOLE, PULSE = "console", "pulse"
+VIEWS = {CONSOLE: "Console REKA", PULSE: "Écran Pulse (façon VoiceConnector)"}
+DEFAULT_VIEW = CONSOLE
+
+
+def view(ui_cfg: dict) -> str:
+    """Écran principal choisi (console si rien ou inconnu)."""
+    return choice(ui_cfg.get("view"), VIEWS, DEFAULT_VIEW)
+
+
+def should_ask_view(ui_cfg: dict) -> bool:
+    """Demander l'écran au démarrage : jamais choisi, ou demandé à chaque fois."""
+    return ui_cfg.get("view") not in VIEWS or bool(ui_cfg.get("ask_view_on_start", False))

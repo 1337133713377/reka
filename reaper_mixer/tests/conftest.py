@@ -38,6 +38,14 @@ def cfg(appdata):
     return config.load_config()
 
 
+@pytest.fixture
+def pulse_cfg(cfg):
+    """Config qui démarre sur l'écran Pulse (repris de VoiceConnector), sans presets."""
+    cfg.setdefault("ui", {})["view"] = "pulse"
+    cfg.setdefault("pulse", {}).pop("presets", None)
+    return cfg
+
+
 def pump(app, seconds: float) -> None:
     """Fait tourner la boucle Qt (les signaux venant d'autres threads arrivent en file)."""
     import time

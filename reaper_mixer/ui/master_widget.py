@@ -593,8 +593,21 @@ class NeedleMeter(QWidget):
             p.drawLine(pivot + d * 12, pivot + d * (radius - 3))
 
 
+class PulseButton(EngineButton):
+    """Pill « Écran Pulse » : quitte la console pour l'écran Pulse (repris de VoiceConnector)."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__("pulse", "Écran Pulse", parent)
+
+    def set_shown(self, shown: bool) -> None:
+        self._shown = shown
+        self.setToolTip("Passer à l'écran Pulse : patchbay, effets par entrée, presets et journal des actions")
+        self.update()
+
+
 class MasterWidget(QFrame):
     settingsRequested = Signal()
+    pulseRequested = Signal()
     projectRequested = Signal()
     minimizeRequested = Signal()
     updateRequested = Signal()
@@ -638,6 +651,9 @@ class MasterWidget(QFrame):
         self._engine_row.setSpacing(4)
         self.engines: dict[str, EngineButton] = {}
         layout.addLayout(self._engine_row)
+        self.pulse_button = PulseButton()
+        self.pulse_button.clicked.connect(self.pulseRequested)
+        layout.addWidget(self.pulse_button)
         self.load = LoadMeter()               # affiché quand le moteur d'effets est mesuré
         layout.addWidget(self.load)
 
