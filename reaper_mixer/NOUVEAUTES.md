@@ -4,6 +4,13 @@ effets, REAPER, FL Studio ou Equalizer APO. REKA se met ensuite à jour toute se
 
 ## Prochaine version
 
+- **Écran Pulse, au choix** : au lancement, REKA demande sur quel écran s'ouvrir, la console
+  habituelle ou l'**écran Pulse**, repris de VoiceConnector. Une seule page : **patchbay**
+  (entrées reliées à Monitor, Mic Out, Discord et Obs par des câbles à tirer ou couper),
+  **effets par entrée**, **journal des actions**, **presets**, « Mute tout » et redémarrage
+  du moteur audio, avec un accent violet et un fond d'écran au choix. On passe de l'un à
+  l'autre à tout moment (pill **Écran Pulse** du Master, Paramètres → Console REKA).
+  `REKA.exe --view pulse` saute la question.
 - **Styles d'interface** : nouvel onglet ⚙ → Interface. Toute la console change de forme, pas
   seulement de couleur : **Cantabile** (gris plats, angles nets, canaux en lignes façon rack),
   **Lecteur 2000** (métal en relief, afficheurs LCD verts, boutons chromés, égaliseur animé dans

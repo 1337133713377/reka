@@ -6,6 +6,12 @@ Fenêtre « comme Voicemeeter » : taille compacte par défaut (strips + master,
 sans grand vide), position et taille mémorisées, réduction possible dans la
 zone de notification (icône à côté de l'horloge).
 
+Deux écrans principaux (config ui.view) : la console (strips + master) ou
+l'écran « Pulse » repris de VoiceConnector (ui/pulse_view.py : patchbay à câbles,
+mixeur, matrice, effets, presets, journal). La console reste construite derrière
+Pulse : elle garde l'état des strips et le câblage vers les moteurs, que Pulse
+reçoit aussi (_pulse_call). On passe de l'un à l'autre à chaud (set_view).
+
 Aussi : volume par application (bouton « Apps » des strips virtuelles),
 mises à jour (vérification au démarrage puis régulière, pill dans le Master),
 Discord (Rich Presence, micro synchronisé avec le Muet d'une strip) et
@@ -23,7 +29,8 @@ from pathlib import Path
 from PySide6.QtCore import QByteArray, QEvent, QProcess, QPropertyAnimation, Qt, QTimer
 from PySide6.QtGui import QAction, QColor, QPainter, QPixmap
 from PySide6.QtWidgets import (QApplication, QBoxLayout, QGraphicsOpacityEffect, QHBoxLayout,
-                               QLabel, QMainWindow, QMenu, QMessageBox, QSystemTrayIcon, QWidget)
+                               QLabel, QMainWindow, QMenu, QMessageBox, QStackedWidget,
+                               QSystemTrayIcon, QWidget)
 from shiboken6 import delete as delete_now
 from shiboken6 import isValid
 
@@ -42,6 +49,7 @@ from ui.app_mixer import AppMixerPopup
 from ui.fx_pill import format_cost
 from ui.master_widget import MasterWidget
 from ui.project_dialog import ProjectDialog
+from ui.pulse_view import PulseView
 from ui.settings_dialog import SettingsDialog
 from ui.strip_widget import StripWidget
 from ui.update_dialog import UpdateDialog
@@ -53,6 +61,8 @@ STRIP_GAP = 12
 FOCUS_PLUGIN_DELAY_MS = 400
 TOAST_MS = 4500
 COMPACT_HEIGHT = 860          # hauteur de la fenêtre compacte (comme Voicemeeter)
+PULSE_SIZE = (1440, 900)      # taille conseillée de l'écran Pulse
+PULSE_MIN_SIZE = (1100, 700)
 MIN_HEIGHT = 680
 TITLE_BAR_ALLOWANCE = 40      # barre de titre Windows (le cadre n'est connu qu'une fois affiché)
 # Augmenté quand la disposition des strips change (0.4 : Intellipan) : la
@@ -177,7 +187,14 @@ class Toast(QLabel):
             f"background: {styles.BG_COLUMN}; border: 1px solid {styles.GREEN_DIM};"
             f"border-radius: {styles.rad(10):g}px; padding: 8px 14px; color: {styles.TEXT_PRIMARY};")
 
+    mirror = None          # appelé avec chaque message (journal de l'écran Pulse)
+
     def show_message(self, text: str) -> None:
+        if callable(self.mirror):
+            try:
+                self.mirror(text)
+            except Exception:
+                log.exception("Message non recopié dans le journal")
         self.setText(text)
         width = min(560, self.parentWidget().width() - 40)
         self.setFixedWidth(width)
@@ -242,7 +259,12 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(config.APP_NAME)
 
         self.background = Background()
-        self.setCentralWidget(self.background)
+        # Écran principal : la console, ou l'écran Pulse posé par-dessus (set_view)
+        self.views = QStackedWidget()
+        self.views.addWidget(self.background)
+        self.setCentralWidget(self.views)
+        self.pulse = None                 # ui.pulse_view.PulseView, construit à la demande
+        self._view = interfaces.CONSOLE
         layout = QHBoxLayout(self.background)
         layout.setContentsMargins(12, 12, 14, 12)
         layout.setSpacing(STRIP_GAP)
@@ -272,6 +294,7 @@ class MainWindow(QMainWindow):
         self.master = MasterWidget()
         self.master.headphoneChanged.connect(vm.set_headphone_gain)
         self.master.settingsRequested.connect(self.open_settings)
+        self.master.pulseRequested.connect(lambda: self.set_view(interfaces.PULSE))
         self.master.projectRequested.connect(self._on_project_button)
         self.master.minimizeRequested.connect(self.minimize)
         self.master.updateRequested.connect(self.open_update)
@@ -288,7 +311,7 @@ class MainWindow(QMainWindow):
                                  if key == "voicemeeter" or reaper.kind == HOST_REAPER])
         layout.addWidget(self.master)
 
-        self.toast = Toast(self.background)
+        self.toast = Toast(self.views)
         self._tray = self._make_tray()
         self._orientation = self._density = None   # disposition appliquée par apply_appearance
         self.apply_appearance()
@@ -316,6 +339,10 @@ class MainWindow(QMainWindow):
         self._on_project(reaper.project_path)
         if reaper.device is not None:
             self._on_device(reaper.device)
+        if interfaces.view(ui_cfg) == interfaces.PULSE:
+            # Taille mémorisée pour Pulse : gardée ; sinon celle conseillée pour Pulse
+            self._show_view(interfaces.PULSE,
+                            resize=ui_cfg.get("geometry_view") != interfaces.PULSE)
 
         # Démarrage : état sauvegardé, noms des strips dans Voicemeeter, scrutation
         state = cfg.get("state") or {}
@@ -387,8 +414,12 @@ class MainWindow(QMainWindow):
             strip.set_params(strip_params)
         self.master.set_headphone(params.headphone_gain)
         self._sync_mute(params)
+        self._pulse_call("on_params", params)
 
     def _on_levels(self, levels: MixerLevels) -> None:
+        if self._view == interfaces.PULSE:            # console cachée : seul Pulse se redessine
+            self._pulse_call("on_levels", levels)
+            return
         for strip, strip_levels in zip(self.strips, levels.strips):
             strip.set_levels(strip_levels)
         self.master.set_levels(levels.master)
@@ -420,6 +451,7 @@ class MainWindow(QMainWindow):
                                for i in range(len(track.fx) if track is not None else 0)])
         self._show_fx_costs()
         self.update_inserts()
+        self._pulse_call("on_tracks", self._tracks)
 
     def _on_vm_connection(self, ok: bool) -> None:
         self._vm_ok = ok
@@ -462,10 +494,12 @@ class MainWindow(QMainWindow):
 
     def _refresh_status(self) -> None:
         if not self._vm_ok:
-            self.master.set_status(False, "Voicemeeter déconnecté",
-                                   "Voicemeeter ne répond plus : faders et routing sont figés.")
+            status = (False, "Voicemeeter déconnecté",
+                      "Voicemeeter ne répond plus : faders et routing sont figés.")
         else:
-            self.master.set_status(*self._reaper.status(self._reaper_ok))
+            status = tuple(self._reaper.status(self._reaper_ok))
+        self.master.set_status(*status)
+        self._pulse_call("set_status", *status)
 
     def _on_device(self, device) -> None:
         manage = bool(self._cfg.get("voicemeeter", {}).get("manage_insert", True))
@@ -714,6 +748,7 @@ class MainWindow(QMainWindow):
         self._reaper.rename_track(index, name)
         self._vm.set_label(index, name)
         self._save_config()
+        self._pulse_call("on_renamed", index, name)
 
     def add_effect(self, index: int) -> None:
         strip, host = self.strips[index], self._reaper
@@ -969,6 +1004,7 @@ class MainWindow(QMainWindow):
         dialog.exec()
         delete_now(dialog)        # tout de suite : pas de suppression différée en suspens
         self.refresh_engine_buttons()   # « Afficher la fenêtre… » des réglages
+        self._pulse_call("rebuild")     # noms, routing (sorties du patchbay)
         if restart:
             self.restart_app()
         elif update:
@@ -986,6 +1022,7 @@ class MainWindow(QMainWindow):
             changed = True
         self.background.set_image(background_image_path(self._cfg),
                                   float(ui_cfg.get("background_darkness", DEFAULT_DARKNESS)))
+        self._pulse_call("apply_appearance")      # Pulse peint son propre fond
         app = QApplication.instance()
         if app is not None:
             styles.refresh(app, float(ui_cfg.get("panel_opacity", DEFAULT_PANEL_OPACITY)))
@@ -1027,13 +1064,71 @@ class MainWindow(QMainWindow):
             self._apply_minimum_size()
             self.reset_window_size()
 
+    # ------------------------------------------------------ écran principal
+    def view(self) -> str:
+        """Écran affiché : interfaces.CONSOLE ou interfaces.PULSE."""
+        return self._view
+
+    def set_view(self, view: str) -> None:
+        """Change d'écran (bouton « Écran Pulse » du Master, Paramètres de Pulse) et le retient."""
+        view = interfaces.choice(view, interfaces.VIEWS, interfaces.DEFAULT_VIEW)
+        self._cfg.setdefault("ui", {})["view"] = view
+        if view != self._view:
+            self._show_view(view)
+        self._save_config()
+
+    def _show_view(self, view: str, resize: bool = True) -> None:
+        if view == interfaces.PULSE and self.pulse is None:
+            try:
+                self.pulse = PulseView(self)
+                self.views.addWidget(self.pulse)
+                self.pulse.rebuild()
+                self.pulse.on_project(self._reaper.project_path)
+                self._refresh_status()
+            except Exception:         # un défaut de Pulse ne doit pas empêcher d'utiliser la console
+                log.exception("Écran Pulse indisponible : la console est affichée")
+                if self.pulse is not None:
+                    self.pulse.deleteLater()
+                self.pulse = None
+                view = interfaces.CONSOLE
+                self._cfg.setdefault("ui", {})["view"] = view
+        self._view = view
+        self.views.setCurrentWidget(self.pulse if view == interfaces.PULSE else self.background)
+        self.toast.mirror = self.pulse.log if view == interfaces.PULSE and self.pulse else None
+        self.toast.raise_()
+        if view == interfaces.CONSOLE and self._params is not None:
+            self._on_params(self._params)          # strips à jour (niveaux : au prochain relevé)
+        self._apply_minimum_size()
+        if resize:
+            self.reset_window_size()
+
+    def _pulse_call(self, method: str, *args) -> None:
+        """Relaie un événement des moteurs à l'écran Pulse (s'il existe), sans jamais casser la console."""
+        if self.pulse is None:
+            return
+        try:
+            getattr(self.pulse, method)(*args)
+        except Exception:
+            log.exception("Écran Pulse : %s a échoué", method)
+
     # -------------------------------------------------------------- fenêtre
     def compact_size(self) -> tuple[int, int]:
-        """Taille « comme Voicemeeter » : juste les strips et le master."""
+        """Taille « comme Voicemeeter » : juste les strips et le master ; celle
+        conseillée pour l'écran Pulse."""
+        if self._view == interfaces.PULSE:
+            return PULSE_SIZE
         width = self.background.layout().sizeHint().width()
         return width, COMPACT_HEIGHT
 
     def _apply_minimum_size(self) -> None:
+        if self._view == interfaces.PULSE:
+            area = self._screen_area()
+            width, height = PULSE_MIN_SIZE
+            if area is not None:
+                width = min(width, area.width())
+                height = min(height, area.height() - TITLE_BAR_ALLOWANCE)
+            self.setMinimumSize(width, height)
+            return
         width, _ = self.compact_size()
         # Hauteur minimale : celle prévue, sauf sur un petit écran (1280×720 logiques
         # à 150 %) où elle doit tenir au-dessus de la barre des tâches
@@ -1048,6 +1143,8 @@ class MainWindow(QMainWindow):
         saved = ui_cfg.get("geometry")
         if ui_cfg.get("layout_version") != LAYOUT_VERSION:
             saved = None          # taille prévue pour l'ancienne disposition des strips
+        if ui_cfg.get("geometry_view", interfaces.CONSOLE) != interfaces.view(ui_cfg):
+            saved = None          # taille prévue pour l'autre écran (console / Pulse)
         if saved and self.restoreGeometry(QByteArray.fromBase64(saved.encode("ascii"))):
             return
         self.reset_window_size()
@@ -1066,6 +1163,7 @@ class MainWindow(QMainWindow):
         if area is None:
             self.resize(width, height)
             return
+        width = max(self.minimumWidth(), min(width, area.width()))
         height = max(self.minimumHeight(), min(height, area.height() - TITLE_BAR_ALLOWANCE))
         self.resize(width, height)
         left = area.x() + max(0, (area.width() - self.frameGeometry().width()) // 2)
@@ -1187,6 +1285,7 @@ class MainWindow(QMainWindow):
         ui_cfg = self._cfg.setdefault("ui", {})
         ui_cfg["geometry"] = bytes(self.saveGeometry().toBase64()).decode("ascii")
         ui_cfg["layout_version"] = LAYOUT_VERSION    # la taille enregistrée va avec cette disposition
+        ui_cfg["geometry_view"] = self._view          # … et avec cet écran
         for legacy in ("width", "height"):   # remplacés par « geometry »
             ui_cfg.pop(legacy, None)
         self._save_config()

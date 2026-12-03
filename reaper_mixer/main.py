@@ -12,7 +12,9 @@ Séquence de démarrage :
      « aucun » n'ont pas de processus à lancer
   4. Login à l'API Remote de Voicemeeter (nouvel essai toutes les 5 s)
   5. REAPER : attente du pont (battement de cœur)
-  6. Affichage de la fenêtre principale
+  6. Affichage de la fenêtre principale, sur l'écran choisi : la console
+     REKA ou l'écran Pulse (repris de VoiceConnector). La question est posée
+     au premier lancement, puis à chaque démarrage si l'option est cochée
 
 Les étapes 2 à 5 sont bloquantes : elles tournent dans un QThread pendant
 qu'un écran de chargement reste affiché et réactif.
@@ -24,6 +26,7 @@ Options :
   --demo            interface avec des moteurs simulés (sans Voicemeeter ni REAPER)
   --host MOTEUR     en démo : moteur d'effets à simuler (reaper, flstudio, apo, none)
   --setup           ouvre le menu de sélection des moteurs avant de démarrer
+  --view ÉCRAN      écran principal (console ou pulse), sans poser la question
   --selftest IMAGE  rend la console en démo dans IMAGE puis quitte (vérif de build)
 """
 
@@ -599,6 +602,20 @@ class MixerApp:
         _safely(self._processes.shutdown)
 
 
+def choose_view(cfg: dict, forced: str | None, ask: bool = True) -> str:
+    """Écran principal du lancement : --view s'il est donné, sinon la question
+    (premier lancement, ou option « Me demander à chaque démarrage »)."""
+    ui_cfg = cfg.setdefault("ui", {})
+    if forced:
+        ui_cfg["view"] = forced
+    elif ask and interfaces.should_ask_view(ui_cfg):
+        from ui.view_dialog import ViewDialog
+
+        ViewDialog(cfg).exec()
+        save_config_quietly(cfg)
+    return interfaces.view(ui_cfg)
+
+
 def save_config_quietly(cfg: dict) -> bool:
     """Sauvegarde la config sans jamais interrompre l'application : un fichier
     verrouillé un instant (antivirus, sauvegarde) ne doit pas fermer REKA."""
@@ -682,6 +699,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--demo", action="store_true")
     parser.add_argument("--host", choices=("reaper", "reka", "flstudio", "apo", "none"))
     parser.add_argument("--setup", action="store_true")
+    parser.add_argument("--view", choices=tuple(interfaces.VIEWS))
     parser.add_argument("--selftest", metavar="IMAGE")
     parser.add_argument("--restart", action="store_true")  # relance depuis les réglages
     args, _qt_args = parser.parse_known_args(argv[1:])
@@ -849,6 +867,25 @@ def run_selftest(app: QApplication, cfg: dict, window: MainWindow, vm, reaper, p
             ui_cfg[key] = value
     window.apply_appearance()
 
+    # Écran Pulse (repris de VoiceConnector) : patchbay, effets, réglages, puis retour
+    original_view = window.view()
+    window.set_view(interfaces.PULSE)
+    pump(0.6)
+    pulse = window.pulse
+    if pulse is None or window.views.currentWidget() is not pulse:
+        problems.append("écran Pulse non affiché")
+    else:
+        if len(pulse.patch.rows) != len(window.strips):
+            problems.append("patchbay de l'écran Pulse incomplète")
+        capture(image.with_name(f"{image.stem}_pulse{image.suffix}"), window)
+        for tab in pulse.pages:               # chaque onglet se dessine sans erreur
+            pulse.show_tab(tab, remember=False)
+            pump(0.05)
+            if window.grab().isNull():
+                problems.append(f"onglet « {tab} » de l'écran Pulse non dessiné")
+    window.set_view(original_view)
+    pump(0.1)
+
     report.extend(f"ERREUR {p}" for p in problems)
     report.append("RÉSULTAT : " + ("ÉCHEC" if problems else "OK"))
     image.with_suffix(".txt").write_text("\n".join(report) + "\n", encoding="utf-8")
@@ -960,6 +997,8 @@ def main() -> int:
     styles.apply_theme(app, float(ui_cfg.get("panel_opacity", 1.0)), ui_cfg.get("theme"))
 
     if args.demo or args.selftest:
+        if args.view:
+            cfg.setdefault("ui", {})["view"] = args.view
         return run_demo(app, cfg, args.selftest, args.host)
 
     # Une seule instance : deux consoles se disputeraient Voicemeeter et REAPER.
@@ -987,6 +1026,7 @@ def main() -> int:
             lock.unlock()
             return 0
         save_config_quietly(cfg)
+    choose_view(cfg, args.view, ask=not args.restart)
 
     mixer = MixerApp(app, cfg, log_path)
     server = listen_for_show_requests(mixer.show_window)

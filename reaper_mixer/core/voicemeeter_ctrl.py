@@ -126,6 +126,9 @@ def _clamp_gain(db: float) -> float:
     return round(max(GAIN_MIN_DB, min(GAIN_MAX_DB, float(db))), 1)
 
 
+clamp_gain = _clamp_gain      # nom public : écran Pulse, moteurs simulés
+
+
 # --- Intellipan -------------------------------------------------------------
 @dataclass(frozen=True)
 class PadMode:
@@ -397,6 +400,11 @@ class VoicemeeterController(QObject):
         self._queue("Option.mode.exclusif", 1.0 if exclusive else 0.0)
         self._queue("Command.Restart", 1.0)
         log.info("Entrées WDM de Voicemeeter en mode %s.", "exclusif" if exclusive else "partagé")
+
+    def restart_engine(self) -> None:
+        """Redémarre le moteur audio de Voicemeeter (craquements, périphérique perdu)."""
+        self._queue("Command.Restart", 1.0)
+        log.info("Moteur audio de Voicemeeter redémarré à la demande.")
 
     def set_headphone_gain(self, db: float) -> None:
         self._queue(f"Bus[{self._headphone_bus}].Gain", _clamp_gain(db))
