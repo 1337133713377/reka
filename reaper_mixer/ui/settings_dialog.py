@@ -3,9 +3,10 @@ Réglages de REKA, en onglets :
   - Général    : projet REAPER, édition de Voicemeeter (Potato / Banana),
                  chemins des moteurs, export / import de toute la config
   - Audio      : carte son de REAPER, affichage des moteurs, options
-  - Interface  : style de toute la console (REKA, Cantabile, Lecteur 2000,
-                 Minimal) avec aperçu, densité, orientation des strips,
-                 animations, couleurs du style ou les siennes (mode mixte)
+  - Interface  : écran principal (console REKA ou écran Pulse, question au
+                 démarrage), style de toute la console (REKA, Cantabile,
+                 Lecteur 2000, Minimal…) avec aperçu, densité, orientation
+                 des strips, animations, couleurs du style ou les siennes
   - Apparence  : thèmes prédéfinis (par catégorie, au hasard), thème de
                  couleur, image d'arrière-plan, transparence des panneaux, fenêtre
   - Couleurs   : couleur de chaque élément (knobs, Muet, VU…), pour toute
@@ -274,6 +275,7 @@ class SettingsDialog(QDialog):
     exportRequested = Signal(str)    # « Exporter… » : fichier .reka à écrire
     importRequested = Signal(object) # « Importer… » : sauvegarde lue et confirmée (Backup)
     listenChanged = Signal()         # écoute au casque (EQ, surround) modifiée
+    viewChanged = Signal(str)        # écran principal choisi : « console » / « pulse »
 
     BUFFER_CHOICES = ((0, "Ne pas modifier"), (512, "Standard — 512 échantillons"),
                       (256, "Réduit — 256 échantillons"), (128, "Minimal — 128 échantillons (PC puissant)"))
@@ -331,7 +333,7 @@ class SettingsDialog(QDialog):
         self.listen_panel = ListenPanel(cfg, listen, parent=self)
         self.listen_panel.changed.connect(self.listenChanged)
         self.tabs.addTab(self._tab(self.listen_panel), "Écoute")
-        self.tabs.addTab(self._tab(self._interfaces_group(), self._layout_group(),
+        self.tabs.addTab(self._tab(self._view_group(), self._interfaces_group(), self._layout_group(),
                                    self._mix_group()), "Interface")
         self.tabs.addTab(self._tab(self._presets_group(), self._theme_group(), self._widgets_group(),
                                    self._background_group(), self._window_group()), "Apparence")
@@ -753,6 +755,41 @@ class SettingsDialog(QDialog):
         return group
 
     # ---------------------------------------------------------- Interface
+    def _view_group(self) -> QGroupBox:
+        """Écran principal : console REKA ou écran Pulse, appliqué tout de suite."""
+        group = QGroupBox("Écran principal")
+        box = QVBoxLayout(group)
+        box.setSpacing(6)
+        ui_cfg = self._cfg.setdefault("ui", {})
+        self.view_group = QButtonGroup(self)
+        self.view_radios: dict[str, QRadioButton] = {}
+        current = interfaces.view(ui_cfg)
+        for key, label in interfaces.VIEWS.items():
+            radio = QRadioButton(label)
+            radio.setChecked(key == current)
+            radio.toggled.connect(lambda on, key=key: on and self.set_view(key))
+            self.view_group.addButton(radio)
+            self.view_radios[key] = radio
+            box.addWidget(radio)
+            hint = _hint(interfaces.VIEW_DESCRIPTIONS[key])
+            hint.setContentsMargins(24, 0, 0, 4)
+            box.addWidget(hint)
+        self.ask_view = QCheckBox("Me demander l'écran à chaque démarrage")
+        self.ask_view.setChecked(bool(ui_cfg.get("ask_view_on_start", False)))
+        self.ask_view.toggled.connect(lambda on: ui_cfg.__setitem__("ask_view_on_start", bool(on)))
+        box.addWidget(self.ask_view)
+        box.addWidget(_hint("Les styles, thèmes et couleurs ci-dessous habillent la console REKA ; "
+                            "l'écran Pulse a son accent et son fond dans ses propres Paramètres."))
+        return group
+
+    def set_view(self, key: str) -> None:
+        """Change d'écran principal (la fenêtre bascule tout de suite, derrière les réglages)."""
+        key = interfaces.choice(key, interfaces.VIEWS, interfaces.DEFAULT_VIEW)
+        self._cfg.setdefault("ui", {})["view"] = key
+        if not self.view_radios[key].isChecked():
+            self.view_radios[key].setChecked(True)
+        self.viewChanged.emit(key)
+
     def _interfaces_group(self) -> QGroupBox:
         group = QGroupBox("Style d'interface")
         box = QVBoxLayout(group)

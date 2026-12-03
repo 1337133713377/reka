@@ -276,7 +276,7 @@ Au lancement, REKA te demande sur quel écran s'ouvrir : la **console REKA** hab
 - **Presets** : enregistre l'état de la console et rappelle-le d'un clic. Aussi : **Mute tout** et **Redémarrer** le moteur audio.
 - **Paramètres** : une page avec recherche (moteurs, entrées, accent de couleur, fond d'écran, opacité des panneaux…).
 
-On passe de l'un à l'autre quand on veut : bouton **Écran Pulse** du Master, et **Paramètres → Console REKA** pour revenir. Pour ne plus voir la question, décoche *Me demander à chaque démarrage*. `REKA.exe --view pulse` (ou `console`) ouvre directement l'écran voulu.
+Tu changes d'écran quand tu veux, dans les réglages : **⚙ → Interface → Écran principal** sur la console, **Paramètres → Écran principal** sur Pulse. Le bouton **Écran Pulse** du Master y mène aussi en un clic. La case *Me demander à chaque démarrage* (même endroit) décide si la question revient à chaque lancement. `REKA.exe --view pulse` (ou `console`) ouvre directement l'écran voulu.
 
 <br>
 

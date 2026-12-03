@@ -272,6 +272,13 @@ def apply_interface(ui_cfg: dict, key: str) -> bool:
 CONSOLE, PULSE = "console", "pulse"
 VIEWS = {CONSOLE: "Console REKA", PULSE: "Écran Pulse (façon VoiceConnector)"}
 DEFAULT_VIEW = CONSOLE
+VIEW_DESCRIPTIONS = {
+    CONSOLE: "Les strips de Voicemeeter côte à côte, faders, VU-mètres, effets et Master — "
+             "l'interface REKA de toujours, avec ses styles et ses thèmes.",
+    PULSE: "Un seul écran : patchbay (entrées reliées aux sorties par des câbles), effets par "
+           "entrée, journal des actions, presets, « Mute tout » et redémarrage du moteur audio. "
+           "Accent violet, fond d'écran au choix.",
+}
 
 
 def view(ui_cfg: dict) -> str:

@@ -295,10 +295,11 @@ Au premier lancement (après le choix des moteurs), REKA demande l'écran princi
   - **Paramètres** : une page avec recherche (moteurs, noms des entrées, accent, fond d'écran,
     opacité, zone de notification…).
 
-On change d'écran à chaud : pill **Écran Pulse** du Master, et Pulse → Paramètres →
-**Console REKA** pour revenir. L'écran choisi est mémorisé (`ui.view` dans `config.json`).
-*Me demander à chaque démarrage* (dans la question, ou dans les paramètres de Pulse) repose
-la question à chaque lancement. `REKA.exe --view pulse` ou `--view console` saute la
+On change d'écran à chaud dans les réglages : ⚙ → **Interface** → *Écran principal* sur la
+console, **Paramètres** → *Écran principal* sur Pulse. La pill **Écran Pulse** du Master y
+mène aussi en un clic. L'écran choisi est mémorisé (`ui.view` dans `config.json`).
+*Me demander à chaque démarrage* (dans la question ou dans ces deux réglages) repose la
+question à chaque lancement. `REKA.exe --view pulse` ou `--view console` saute la
 question.
 
 La console reste chargée derrière l'écran Pulse : les deux suivent le même Voicemeeter, en
