@@ -25,7 +25,7 @@ Voicemeeter pour le son, tes plugins VST pour les effets, **une seule fenêtre**
 
 <br><br>
 
-[Aperçu](#apercu) · [Démarrer](#demarrer) · [Fonctions](#fonctions) · [Écoute](#ecoute) · [Interface](#interface) · [Thèmes](#themes) · [Discord](#discord) · [Moteurs d'effets](#moteurs) · [Aide](#aide)
+[Aperçu](#apercu) · [Démarrer](#demarrer) · [Fonctions](#fonctions) · [Écoute](#ecoute) · [Écran Pulse](#pulse) · [Interface](#interface) · [Thèmes](#themes) · [Discord](#discord) · [Moteurs d'effets](#moteurs) · [Aide](#aide)
 
 </div>
 
@@ -120,7 +120,7 @@ Coupe ton micro dans REKA : le **micro barré s'affiche dans Discord**, et l'inv
 | | Étape | Détail |
 |:-:|---|---|
 | **1** | **Installe les moteurs** | [Voicemeeter Potato](https://vb-audio.com/Voicemeeter/potato.htm) ou [Banana](https://vb-audio.com/Voicemeeter/banana.htm), et pour les effets [REAPER](https://www.reaper.fm/download.php) (ou FL Studio, ou Equalizer APO). |
-| **2** | **Lance REKA** | [Télécharge `REKA.exe`](https://github.com/1337133713377/reka/releases/latest/download/REKA.exe) et ouvre-le. Au premier lancement, tu choisis ton édition de Voicemeeter et ton moteur d'effets. |
+| **2** | **Lance REKA** | [Télécharge `REKA.exe`](https://github.com/1337133713377/reka/releases/latest/download/REKA.exe) et ouvre-le. Au premier lancement, tu choisis ton édition de Voicemeeter, ton moteur d'effets, puis ton écran : la **console REKA** ou l'**écran Pulse**. |
 | **3** | **Branche les effets** *(une seule fois, avec REAPER)* | ⚙ → **Ouvrir les préférences audio de REAPER** → *Audio system* : **ASIO** → pilote : **Voicemeeter Insert Virtual ASIO**. |
 
 > [!TIP]
@@ -257,6 +257,26 @@ au lieu du milieu de ta tête.
 Ça marche avec **n'importe quel moteur d'effets** et coûte moins de 1 % d'un cœur du
 processeur. Pour le vrai 7.1 des jeux : *Paramètres son de Windows* → **Voicemeeter Input** →
 *Configurer* → **7.1 Surround**.
+
+<br>
+
+<a id="pulse"></a>
+
+## 💜 Écran Pulse, au choix
+
+Au lancement, REKA te demande sur quel écran s'ouvrir : la **console REKA** habituelle, ou l'**écran Pulse** (repris de VoiceConnector). Tout tient sur une seule page :
+
+<p align="center">
+  <img src="docs/ecran-pulse.png" alt="L'écran Pulse : entrées reliées aux sorties par des câbles, effets par entrée, journal des actions" width="100%">
+</p>
+
+- **Patchbay** : chaque entrée (volume, M, S) est reliée par un câble à ses sorties, Monitor, Mic Out, Discord et Obs. Tire un câble pour envoyer, clique dessus pour le couper. Trait plein : bus A, tirets : bus B.
+- **Effets par entrée** : la chaîne de plugins de chaque canal, avec ajout, bypass et filtre.
+- **Journal des actions** : tout ce que tu fais, avec l'heure.
+- **Presets** : enregistre l'état de la console et rappelle-le d'un clic. Aussi : **Mute tout** et **Redémarrer** le moteur audio.
+- **Paramètres** : une page avec recherche (moteurs, entrées, accent de couleur, fond d'écran, opacité des panneaux…).
+
+On passe de l'un à l'autre quand on veut : bouton **Écran Pulse** du Master, et **Paramètres → Console REKA** pour revenir. Pour ne plus voir la question, décoche *Me demander à chaque démarrage*. `REKA.exe --view pulse` (ou `console`) ouvre directement l'écran voulu.
 
 <br>
 

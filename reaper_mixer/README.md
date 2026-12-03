@@ -278,6 +278,33 @@ rien régler. S'il y a plusieurs lecteurs, c'est celui que Windows considère co
 « en cours » qui s'affiche. On peut le masquer : ⚙ → Apparence → *Afficher la musique
 en cours dans le Master*.
 
+## Écran Pulse
+
+Au premier lancement (après le choix des moteurs), REKA demande l'écran principal :
+
+- **Console REKA** : les strips côte à côte et le Master, avec les styles et les thèmes.
+- **Écran Pulse** (repris de VoiceConnector) : tout sur une page, avec un accent violet.
+  - **Patchbay** : les entrées à gauche (volume, M, S), les sorties à droite (Monitor, Mic
+    Out, Discord, Obs), reliées par des câbles. Tirer un câble envoie l'entrée, cliquer
+    dessus le coupe ; trait plein = bus A, tirets = bus B, pointillés orange = entrée
+    virtuelle vers un bus B (risque de boucle).
+  - **Effets par entrée** et **journal des actions** à droite.
+  - Barre **Entrée sélectionnée** en bas : pan et envois.
+  - En haut : **Presets** (enregistrer / rappeler l'état de la console), **Redémarrer**
+    (le moteur audio de Voicemeeter) et **Mute tout**.
+  - **Paramètres** : une page avec recherche (moteurs, noms des entrées, accent, fond d'écran,
+    opacité, zone de notification…).
+
+On change d'écran à chaud : pill **Écran Pulse** du Master, et Pulse → Paramètres →
+**Console REKA** pour revenir. L'écran choisi est mémorisé (`ui.view` dans `config.json`).
+*Me demander à chaque démarrage* (dans la question, ou dans les paramètres de Pulse) repose
+la question à chaque lancement. `REKA.exe --view pulse` ou `--view console` saute la
+question.
+
+La console reste chargée derrière l'écran Pulse : les deux suivent le même Voicemeeter, en
+direct. Le solo (S) de Pulse coupe les autres entrées et rétablit leur état d'avant en
+sortant. Pas de compresseur ni de gate dans REKA : Pulse ne les affiche pas.
+
 ## Personnaliser l'interface
 
 ⚙ → onglet **Apparence** :
@@ -399,6 +426,7 @@ cd reaper_mixer
 python -m pip install -r requirements.txt pytest
 python main.py            # la vraie console
 python main.py --demo     # moteurs simulés
+python main.py --demo --view pulse   # moteurs simulés, sur l'écran Pulse
 python -m pytest tests    # tests (le pont Lua est testé si lua5.4 est installé)
 python -m PyInstaller --noconfirm --clean build.spec   # → dist\REKA.exe
 ```
@@ -441,8 +469,11 @@ reaper_mixer/
 │   ├── vst_scanner.py      liste des plugins (REAPER, cache, dossiers VST3)
 │   ├── engine_load.py      charge CPU / GPU / mémoire du moteur d'effets
 │   ├── media.py            musique en cours (contrôles média de Windows, WinRT)
+│   ├── pulse_model.py      écran Pulse : onglets, presets, journal, accents, géométrie des câbles
+│   ├── wallpaper.py        fond d'écran de Pulse (copie dans %APPDATA%\REKA)
 │   └── demo.py             moteurs simulés (--demo, --selftest)
-├── ui/                     fenêtre, strips, master, knob/fader/VU dessinés, dialogues
+├── ui/                     fenêtre, strips, master, knob/fader/VU dessinés, dialogues ;
+│                           pulse_*.py : l'écran Pulse ; view_dialog.py : choix de l'écran
 ├── assets/                 logo et icône REKA, police Inter, pont Lua
 ├── native/reka-host/       moteur intégré en C++ (VST2, VST3, audio callback de Voicemeeter)
 ├── tests/                  tests (logique, pont Lua, interface, Win32, vrai reka-host)

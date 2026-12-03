@@ -20,7 +20,7 @@ from core.effects import HOST_REAPER, EffectsHost, samples_to_ms
 from core.engine_load import EngineLoad
 from core.reaper_ctrl import AudioDevice, FxInfo, TrackInfo, track_latency_samples
 from core.voicemeeter_ctrl import (DEFAULT_ROUTING, SILENCE_DB, AudioEndpoint, DeviceReport,
-                                   MixerLevels, MixerParams, StripParams, clamp_pad, edition,
+                                   MixerLevels, MixerParams, StripParams, clamp_gain, clamp_pad, edition,
                                    hardware_buses, pad_modes, strip_map)
 
 DEMO_INPUTS = (AudioEndpoint("Microphone (USB Audio)", "wdm"),
@@ -75,6 +75,7 @@ class DemoVoicemeeter(QObject):
         self._strip_devices = {0: DEMO_INPUTS[0].name}
         self._bus_devices = {"A1": DEMO_OUTPUTS[0].name}
         self.inserts: set[int] = set()
+        self.restarts = 0                 # redémarrages du moteur audio demandés
         self._t0 = time.monotonic()
         self._timer = QTimer(self)
         self._timer.setInterval(33)
@@ -143,6 +144,9 @@ class DemoVoicemeeter(QObject):
     def set_wdm_exclusive(self, exclusive: bool) -> None:
         self.wdm_exclusive = bool(exclusive)
 
+    def restart_engine(self) -> None:
+        self.restarts += 1
+
     def set_headphone_gain(self, db: float) -> None:
         self._headphone = db
         self._emit_params()
@@ -173,7 +177,26 @@ class DemoVoicemeeter(QObject):
         self.inserts = set(strips)
 
     def apply_state(self, state: dict) -> None:
-        pass
+        """Applique gains, muets, routes et envois d'un état enregistré (presets de l'écran Pulse)."""
+        for index, saved in enumerate(list(state.get("strips") or [])[:len(self._strips)]):
+            if not isinstance(saved, dict):
+                continue
+            current = self._strips[index]
+            changes = {}
+            if "gain" in saved:
+                changes["gain"] = clamp_gain(float(saved["gain"]))
+            if "mute" in saved:
+                changes["mute"] = bool(saved["mute"])
+            if isinstance(saved.get("routes"), (list, tuple)):
+                routes = [bool(r) for r in saved["routes"]][:len(current.routes)]
+                changes["routes"] = tuple(routes + list(current.routes[len(routes):]))
+            if self.supports_sends and isinstance(saved.get("sends"), (list, tuple)):
+                sends = [clamp_gain(float(db)) for db in saved["sends"]][:len(current.sends)]
+                changes["sends"] = tuple(sends + list(current.sends[len(sends):]))
+            self._strips[index] = replace(current, **changes)
+        if "headphone_db" in state:
+            self._headphone = clamp_gain(float(state["headphone_db"]))
+        self._emit_params()
 
     def _update(self, strip: int, **changes) -> None:
         self._strips[strip] = replace(self._strips[strip], **changes)
