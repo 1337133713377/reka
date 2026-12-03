@@ -71,6 +71,9 @@ jobs:
     # Le moteur intégré est optionnel : sans lui, REKA est construit quand même
     if: ${{ !cancelled() && needs.tests-linux.result == 'success' }}
     runs-on: windows-latest
+    outputs:              # lus par le job « annonce-discord »
+      publie: ${{ steps.build-latest.outputs.publie }}
+      precedent: ${{ steps.build-latest.outputs.precedent }}
     defaults:
       run:
         working-directory: reaper_mixer
@@ -179,6 +182,7 @@ jobs:
           Pour voir la console sans eux : \`REKA.exe --demo\`.
           console.png : rendu de l'auto-test fait par ce build."
       - name: Release commune « build-latest » (mises à jour de tous les exe)
+        id: build-latest
         if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -190,6 +194,9 @@ jobs:
             if [ "$online" -gt "$GITHUB_RUN_NUMBER" ]; then
               echo "build-latest contient déjà le build $online : rien à publier"; exit 0
             fi
+            # Commit du build remplacé : l'annonce Discord liste les changements depuis
+            previous=$(python -c "import json; print(json.load(open('latest/version.json')).get('commit', ''))")
+            echo "precedent=$previous" >> "$GITHUB_OUTPUT"
           fi
           gh release delete build-latest --yes --cleanup-tag || true
           gh release create build-latest dist/REKA.exe dist/version.json selftest/console.png \
@@ -203,3 +210,35 @@ jobs:
             case "$tag" in build-latest|"$own") continue ;; build-*) ;; *) continue ;; esac
             gh release upload "$tag" dist/version.json --clobber || echo "version.json non mis à jour : $tag"
           done
+          echo "publie=true" >> "$GITHUB_OUTPUT"
+
+  annonce-discord:
+    name: Annonce Discord
+    needs: build-windows
+    # Seulement quand un build vient d'être publié pour les mises à jour automatiques
+    if: ${{ !cancelled() && needs.build-windows.outputs.publie == 'true' }}
+    runs-on: ubuntu-latest
+    continue-on-error: true   # une annonce ratée ne fait pas échouer le build
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0      # tout l'historique, pour lister les commits depuis le build précédent
+      - uses: actions/download-artifact@v4
+        with:
+          name: REKA
+          path: artefact
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: SDK Claude (résumé des changements)
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        if: env.ANTHROPIC_API_KEY != ''
+        run: python -m pip install -q anthropic
+      - name: Message sur Discord
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          PREVIOUS_COMMIT: ${{ needs.build-windows.outputs.precedent }}
+          ARTEFACT_DIR: artefact
+        run: python .github/scripts/annonce_discord.py
