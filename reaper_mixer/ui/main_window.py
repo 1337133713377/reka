@@ -982,12 +982,39 @@ class MainWindow(QMainWindow):
         self.toast.show_message(f"{what} {'allumé' if on else 'éteint'}"
                                 f"{'e' if key == 'eq' else ''}.")
 
-    def open_settings(self, tab: str | None = None) -> None:
+    def open_wizard(self) -> None:
+        """Assistant de premiers réglages (premier lancement, ⚙ → Général, --wizard)."""
+        from ui.wizard import FirstRunWizard
+
+        wizard = FirstRunWizard(self._cfg, self._vm, self._reaper, self)
+        wizard.appearanceChanged.connect(self.apply_appearance)
+        wizard.stripRenamed.connect(self.rename_strip)
+        wizard.discordChanged.connect(self.apply_discord)
+        wizard.viewChanged.connect(self.set_view)
+        wizard.exec()
+        self._cfg["wizard_done"] = True        # terminé, passé ou fermé : plus reproposé
+        open_listen = wizard.open_listen
+        delete_now(wizard)
+        self._save_config()
+        self._pulse_call("rebuild")            # noms des entrées
+        if open_listen:
+            self.open_settings("Écoute")
+
+    def maybe_open_wizard(self) -> None:
+        """Premier lancement : l'assistant s'ouvre une fois la console affichée."""
+        if self._cfg.get("wizard_done") is False:
+            QTimer.singleShot(400, self.open_wizard)
+
+    def open_settings(self, tab: str | None = None, then=None) -> None:
+        """Fenêtre des réglages (sur l'onglet `tab`) ; `then(dialog)` est appelé une fois
+        qu'elle est ouverte (« Créer un thème… » de l'écran Pulse)."""
         dialog = SettingsDialog(self._cfg, self._processes, self._reaper, self._vm, self,
                                 persist=self._persist, updater=self._updater,
                                 discord=self._discord, listen=self._listen)
         if tab:
             dialog.show_tab(tab)
+        if then is not None:
+            QTimer.singleShot(0, dialog, lambda: then(dialog))
         dialog.listenChanged.connect(self.show_listen)
         dialog.optionsChanged.connect(lambda: self._on_tracks(self._tracks))
         dialog.projectRequested.connect(self.choose_project)
@@ -1022,6 +1049,10 @@ class MainWindow(QMainWindow):
             dialog.accept()
 
         dialog.importRequested.connect(import_now)
+        # Assistant demandé depuis Général : ouvert après la fermeture des réglages
+        wizard = []
+        dialog.wizardRequested.connect(lambda: wizard.append(True))
+        dialog.wizardRequested.connect(dialog.accept)
         # « Installer la mise à jour » (onglet À propos) : après la fermeture des réglages
         update = []
         dialog.updateRequested.connect(lambda: update.append(True))
@@ -1032,6 +1063,8 @@ class MainWindow(QMainWindow):
         self._pulse_call("rebuild")     # noms, routing (sorties du patchbay)
         if restart:
             self.restart_app()
+        elif wizard:
+            self.open_wizard()
         elif update:
             self.open_update()
 

@@ -165,6 +165,7 @@ class PulseView(QWidget):
         self._load_appearance()
         self.apply_theme()
         self.refresh_animations()
+        self.settings.refresh_theme()        # « Thème en cours » (thème créé ou appliqué ailleurs)
 
     def refresh_animations(self) -> None:
         """L'égaliseur animé de la ligne du casque suit le réglage des animations (aucune : il se cache)."""
@@ -587,6 +588,15 @@ class PulseView(QWidget):
     def open_advanced(self, tab: str | None = None) -> None:
         """Ouvre la fenêtre des réglages détaillés (sur l'un de ses onglets si on le donne)."""
         self._w.open_settings(tab)
+
+    def open_wizard(self) -> None:
+        """L'assistant de premiers réglages (micro, casque, canaux, Discord, style)."""
+        self._w.open_wizard()
+
+    def create_theme(self) -> None:
+        """L'éditeur de thèmes, depuis l'onglet Apparence des réglages détaillés : le thème créé
+        s'applique aux deux écrans."""
+        self._w.open_settings(pulse_settings.SETTINGS_TAB_APPEARANCE, then=lambda dialog: dialog.create_theme())
 
     def get_option(self, section: str, key: str, default=None):
         value = self._cfg.get(section)
