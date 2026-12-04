@@ -13,8 +13,10 @@ Développé par **Regrettable** et **Zerka**. Merci à **206** pour sa contribut
 ## Télécharger l'exécutable
 
 Chaque push construit automatiquement `REKA.exe` sur une machine Windows de GitHub
-(onglet **Actions**, workflow *Build Windows*) et le publie dans une release
-**build-&lt;branche&gt;** (onglet **Releases**). Rien à installer pour le compiler.
+(onglet **Actions**, workflow *Build Windows*). Sur `main`, il est publié dans la
+release **build-latest** (onglet **Releases**), d'où tous les exe se mettent à jour ;
+sur une autre branche, il reste téléchargeable en artefact du workflow. Rien à
+installer pour le compiler.
 
 ## Prérequis
 

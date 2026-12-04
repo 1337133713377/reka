@@ -1,5 +1,7 @@
-# Construit « REKA.exe » sur une machine Windows de GitHub à chaque push,
-# après les tests, et le publie dans une release téléchargeable.
+# Construit « REKA.exe » sur une machine Windows de GitHub à chaque push, après
+# les tests. Seuls main et les tags « v… » publient : la release « build-latest »
+# (mises à jour automatiques de tous les exe) et les releases numérotées. Les
+# autres branches testent et construisent l'exe, téléchargeable en artefact.
 name: Build Windows
 
 on:
@@ -102,8 +104,7 @@ jobs:
           import json, os, re
           source = open("core/config.py", encoding="utf-8").read()
           version = re.search(r'^APP_VERSION = "([^"]+)"', source, re.M).group(1)
-          # Canal commun à toutes les branches : un exe voit tout build plus récent,
-          # quelle que soit la branche qui l'a produit
+          # Release consultée par tous les exe pour se mettre à jour
           info = {"version": version, "build": int(os.environ["GITHUB_RUN_NUMBER"]),
                   "commit": os.environ["GITHUB_SHA"], "repo": os.environ["GITHUB_REPOSITORY"],
                   "tag": "build-latest"}
@@ -138,15 +139,9 @@ jobs:
               notes=subprocess.check_output(["git", "log", "-1", "--format=%s"],
                                             encoding="utf-8").strip(),   # git écrit en UTF-8
               published=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"))
-          # Un version.json par release, chacun pointant vers l'exe de SA release :
-          # « build-latest » (commune) et « build-<branche> » (lue par les anciens exe)
-          branch_tag = "build-" + os.environ["GITHUB_REF_NAME"].replace("/", "-")
-          for folder, tag in (("dist", info["tag"]), ("dist/branch", branch_tag)):
-              os.makedirs(folder, exist_ok=True)
-              out = dict(info, url=f"https://github.com/{info['repo']}/releases/download/{tag}/REKA.exe")
-              json.dump(out, open(f"{folder}/version.json", "w", encoding="utf-8"),
-                        ensure_ascii=False, indent=2)
-              print(json.dumps(out, ensure_ascii=False, indent=2))
+          info["url"] = f"https://github.com/{info['repo']}/releases/download/{info['tag']}/REKA.exe"
+          json.dump(info, open("dist/version.json", "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+          print(json.dumps(info, ensure_ascii=False, indent=2))
           PY
       - name: Artefact
         uses: actions/upload-artifact@v4
@@ -166,29 +161,13 @@ jobs:
             --verify-tag --latest \
             --title "REKA $GITHUB_REF_NAME" \
             --notes-file NOUVEAUTES.md
-      - name: Release « build-<branche> »
-        if: github.event_name == 'push' && github.ref_type == 'branch'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          tag="build-${GITHUB_REF_NAME//\//-}"
-          gh release delete "$tag" --yes --cleanup-tag || true
-          gh release create "$tag" dist/REKA.exe dist/branch/version.json selftest/console.png \
-            --prerelease --target "$GITHUB_SHA" \
-            --title "REKA — dernier build ($GITHUB_REF_NAME)" \
-            --notes "Exécutable Windows construit automatiquement depuis $GITHUB_SHA.
-
-          Télécharge **REKA.exe** et lance-le. Il faut Voicemeeter (Potato ou Banana) et REAPER installés.
-          REKA est développé par Regrettable et Zerka. Merci à 206 pour sa contribution.
-          Pour voir la console sans eux : \`REKA.exe --demo\`.
-          console.png : rendu de l'auto-test fait par ce build."
-      - name: Release commune « build-latest » (mises à jour de tous les exe)
+      - name: Release « build-latest » (mises à jour de tous les exe)
         id: build-latest
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # Un build d'une autre branche plus récent est déjà publié : on le garde
+          # Un build plus récent est déjà publié (relance d'un ancien run) : on le garde
           mkdir -p latest
           if gh release download build-latest -p version.json -D latest 2>/dev/null; then
             online=$(python -c "import json; print(json.load(open('latest/version.json'))['build'])")
@@ -202,15 +181,8 @@ jobs:
           gh release delete build-latest --yes --cleanup-tag || true
           gh release create build-latest dist/REKA.exe dist/version.json selftest/console.png \
             --prerelease --target "$GITHUB_SHA" \
-            --title "REKA — dernier build (toutes branches)" \
+            --title "REKA — dernier build" \
             --notes "Dernier exe construit ($GITHUB_REF_NAME, $GITHUB_SHA). REKA s'y met à jour automatiquement."
-          # Anciens exe (qui consultent encore build-<autre branche>) : leur
-          # version.json annonce aussi ce build, téléchargé depuis build-latest
-          own="build-${GITHUB_REF_NAME//\//-}"
-          gh release list --limit 100 --json tagName --jq '.[].tagName' | while read -r tag; do
-            case "$tag" in build-latest|"$own") continue ;; build-*) ;; *) continue ;; esac
-            gh release upload "$tag" dist/version.json --clobber || echo "version.json non mis à jour : $tag"
-          done
           echo "publie=true" >> "$GITHUB_OUTPUT"
 
   annonce-discord:
