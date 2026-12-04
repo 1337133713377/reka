@@ -23,7 +23,7 @@ def params(*routes_per_strip, mute=()):
 # ---------------------------------------------------------------- onglets
 def test_tabs_are_the_patchbay_effects_and_settings():
     assert pm.TAB_IDS == ("patch", "fx", "settings") and len(set(pm.TAB_IDS)) == 3
-    assert [label for _tab, label in pm.TABS] == ["PATCHBAY", "EFFETS", "PARAMÈTRES"]
+    assert [label for _tab, label in pm.TABS] == ["Routing", "Effets", "Réglages"]
     assert pm.DEFAULT_TAB == pm.TAB_PATCH
     for tab in pm.TAB_IDS:
         assert pm.usable_tab(tab) == tab
@@ -31,10 +31,10 @@ def test_tabs_are_the_patchbay_effects_and_settings():
         assert pm.usable_tab(gone) == pm.DEFAULT_TAB
 
 
-def test_main_tab_is_called_console_without_routing():
-    assert pm.main_tab_label(True) == "PATCHBAY" and pm.main_tab_label(False) == "CONSOLE"
-    assert pm.tab_label(pm.TAB_PATCH) == "PATCHBAY" and pm.tab_label(pm.TAB_PATCH, routing=False) == "CONSOLE"
-    assert pm.tab_label(pm.TAB_SETTINGS, routing=False) == "PARAMÈTRES" and pm.tab_label("zzz") == "zzz"
+def test_main_tab_is_called_mixage_without_routing():
+    assert pm.main_tab_label(True) == "Routing" and pm.main_tab_label(False) == "Mixage"
+    assert pm.tab_label(pm.TAB_PATCH) == "Routing" and pm.tab_label(pm.TAB_PATCH, routing=False) == "Mixage"
+    assert pm.tab_label(pm.TAB_SETTINGS, routing=False) == "Réglages" and pm.tab_label("zzz") == "zzz"
 
 
 # ---------------------------------------------------------------- gains et niveaux
@@ -302,8 +302,8 @@ def test_fx_rows_and_tags():
                                 fx("ReaComp", enabled=False, open_=True)))
     rows = pm.fx_rows(track, latency=lambda i: [0.0, 2.5][i])
     assert [r.name for r in rows] == ["Pro-Q 3", "ReaComp"]
-    assert rows[0].tags == () and rows[1].tags == ("BYPASS", "OUVERT", "+2.5 ms")
-    assert rows[1].text == " 2  ReaComp  [BYPASS]  [OUVERT]  [+2.5 ms]"
+    assert rows[0].tags == () and rows[1].tags == ("coupé", "ouvert", "+2.5 ms")
+    assert rows[1].text == " 2  ReaComp  [coupé]  [ouvert]  [+2.5 ms]"
     assert pm.fx_rows(None) == [] and pm.fx_rows(SimpleNamespace()) == []
     assert [r.latency_ms for r in pm.fx_rows(track)] == [None, None]
 
@@ -353,22 +353,7 @@ def test_compact_stats_hide_muted_when_none_and_routing_when_absent():
     assert "muette" in pm.stats_compact_html(pm.Stats(3, 0, 0, 0, 1), routing=False)
 
 
-# ---------------------------------------------------------------- accents et recherche des paramètres
-def test_accents_are_valid_and_unique():
-    keys = [accent.key for accent in pm.ACCENTS]
-    assert len(set(keys)) == len(keys) >= 4 and pm.DEFAULT_ACCENT in keys
-    for accent in pm.ACCENTS:
-        for colour in (accent.blue, accent.soft, accent.teal):
-            assert len(colour) == 7 and colour.startswith("#") and int(colour[1:], 16) >= 0
-        assert accent.name
-
-
-def test_accent_lookup_falls_back_to_the_default():
-    assert pm.accent_by_key("violet").key == "violet"
-    for bad in ("inconnu", "", None, 3, ["x"]):
-        assert pm.accent_by_key(bad).key == pm.DEFAULT_ACCENT
-
-
+# ---------------------------------------------------------------- recherche des paramètres
 def test_setting_search_ignores_case_and_accents_and_needs_every_word():
     assert pm.setting_matches("", "n'importe quoi") and pm.setting_matches(None, "x")
     assert pm.setting_matches("TAMPON", "Tampon audio")
@@ -377,3 +362,39 @@ def test_setting_search_ignores_case_and_accents_and_needs_every_word():
     assert not pm.setting_matches("zone latence", "Réduire dans la zone de notification")
     assert pm.setting_matches("latence", "Tampon audio", "buffer latence")       # n'importe lequel des textes
     assert not pm.setting_matches("tampon", "Fond d'écran")
+
+
+# ---------------------------------------------------------------- logo animé du journal
+def _text(frame):
+    return ["".join(chunk for chunk, _role in line) for line in frame]
+
+
+def test_logo_animation_draws_the_logo_then_settles():
+    frames = pm.logo_frames("mixage tout-en-un · 0.8.0")
+    assert 30 <= len(frames) <= 60                                          # ≈ 2 s
+    assert len(frames) * pm.LOGO_FRAME_MS <= 3000
+    first, last = _text(frames[0]), _text(frames[-1])
+    assert all(len(line) <= pm.LOGO_STEP for line in first[:len(pm.LOGO)])  # il commence à se dessiner
+    assert last[:len(pm.LOGO)] == [line.rstrip() for line in pm.LOGO]       # puis il est entier
+    assert last[-1] == "mixage tout-en-un · 0.8.0" and last[-2] == pm.logo_wave(0)
+    assert frames[-1] == pm.logo_final("mixage tout-en-un · 0.8.0")
+    widths = [len(line) for frame in frames for line in _text(frame)]
+    assert max(widths) <= max(pm.LOGO_WIDTH, len("mixage tout-en-un · 0.8.0"))   # tient dans le journal
+    revealed = [max(len(line) for line in _text(frame)[:len(pm.LOGO)]) for frame in frames]
+    assert revealed == sorted(revealed)                                     # le logo ne recule jamais
+
+
+def test_logo_shine_crosses_the_logo_and_the_wave_scrolls():
+    frames = pm.logo_frames("x")
+    shine = [i for i, frame in enumerate(frames)
+             if any(role == pm.ROLE_SHINE for line in frame for _chunk, role in line)]
+    assert shine and not any(role == pm.ROLE_SHINE for line in frames[-1] for _c, role in line)
+    waves = {_text(frame)[len(pm.LOGO)] for frame in frames if _text(frame)[len(pm.LOGO)]}
+    assert len(waves) > 3                                                   # l'onde défile
+    assert pm.logo_wave(0) != pm.logo_wave(1) and len(pm.logo_wave(7)) == pm.LOGO_WIDTH
+    assert pm.logo_wave(len(pm.LOGO_WAVE)) == pm.logo_wave(0)
+
+
+def test_logo_segments_group_roles():
+    line = pm._segments("abcd", lambda c: "x" if c < 2 else "y")
+    assert line == (("ab", "x"), ("cd", "y"))

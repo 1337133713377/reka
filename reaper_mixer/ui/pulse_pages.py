@@ -1,10 +1,15 @@
 """
-Pages de l'écran principal : Patchbay (la page principale), Effets.
+Pages de l'écran Pulse : Routing (la page principale), Effets.
 
 La page principale réunit ce qui était réparti sur le tableau de bord, le mixeur et la matrice : une ligne
-de mixage par entrée (nom, VU-mètre, gain, Muet, Solo) posée à côté du patchbay qui la relie à ses sorties,
-les réglages fins de l'entrée sélectionnée (envois, panoramique, compresseur, gate), les effets de chaque
-entrée et le journal des actions.
+par entrée, comme dans le style Cantabile de la console (nom, Muet et Solo ; ses VST ; son volume avec le
+fader et le VU-mètre stéréo couchés), posée à côté du patchbay qui la relie à ses sorties, les réglages fins
+de l'entrée sélectionnée (envois vers Monitor, Mic Out…, position) et le journal des actions. La ligne du
+casque montre l'égaliseur animé à la place des VST.
+
+Tout reprend la console REKA : ses widgets (fader, VU-mètre, pills d'effets, boutons Muet et Solo), ses
+couleurs (thème en cours) et les couleurs choisies par canal dans ⚙ → Couleurs (fader, VU-mètres, Muet,
+nom, fond, badge FX, knobs d'envoi).
 
 Chaque page reçoit le contexte de la console (noms, sorties, capacités du moteur) quand les tranches
 sont (re)créées, puis les paramètres et les niveaux des moteurs. Les actions de l'utilisateur
@@ -13,6 +18,7 @@ repartent vers `ctl` (la vue principale), qui les envoie au moteur et les écrit
 
 from __future__ import annotations
 
+import html
 from dataclasses import dataclass, field
 from typing import Callable
 
@@ -23,17 +29,29 @@ from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEd
 
 from core import pulse_model as pm
 from core.voicemeeter_ctrl import MixerLevels, MixerParams, StripParams
+from ui import pulse_style as style
 from ui import pulse_widgets as pw
+from ui import styles
+from ui.fader import Fader, format_db
+from ui.spectrum import SpectrumView
+from ui.strip_widget import VU_BAR_WIDTH, VU_GAP, FxSection
+from ui.vu_meter import ClipLed, VuMeter
 
 PAGE_MARGIN = 16               # marge autour de chaque page
 GAP = 12                       # espace entre deux cartes
 CARD_PAD = 14                  # marge intérieure d'une carte
 ROW_H = pm.PATCH_ROW_H - pm.PATCH_ROW_GAP     # hauteur d'une ligne de mixage : le port du patchbay est à son milieu
-STRIPS_MIN_WIDTH = 300         # largeur des lignes de mixage (elles s'élargissent avec la fenêtre, jusqu'à…)
-STRIPS_MAX_WIDTH = 440         # … cette largeur à côté du patchbay,
-STRIPS_SOLO_WIDTH = 640        # … et celle-ci quand il n'y a pas de patchbay (mode autonome)
-SIDE_WIDTH = 320               # colonne de droite : effets et journal
+ROW_HEAD_WIDTH = 104           # nom, Muet et Solo
+ROW_FX_WIDTH = 182             # VST de l'entrée (ou égaliseur animé du casque)
+ROW_VALUE_WIDTH = 58           # « -12.0 dB »
+ROW_SPECTRUM_WIDTH = 132       # analyseur de spectre de l'entrée (⚙ → Interface → Spectre)
+SPECTRUM_EXTRA_WIDTH = ROW_SPECTRUM_WIDTH + 8   # ce qu'il ajoute à la largeur des lignes
+STRIPS_MIN_WIDTH = 536         # largeur des lignes de mixage (elles s'élargissent avec la fenêtre, jusqu'à…)
+STRIPS_MAX_WIDTH = 680         # … cette largeur à côté du patchbay,
+STRIPS_SOLO_WIDTH = 960        # … et celle-ci quand il n'y a pas de patchbay (mode autonome)
+SIDE_WIDTH = 256               # colonne de droite : journal
 LOG_MIN_HEIGHT = 130
+LOGO_FONT_PX = 13              # logo ASCII du journal (le texte du journal est en 11 px)
 
 
 @dataclass
@@ -47,8 +65,8 @@ class PulseContext:
     pan: bool = True
     dynamics: bool = True
     fx: bool = True               # le moteur a une chaîne d'effets
-    engine_title: str = "VOICEMEETER"
-    master_title: str = "CASQUE"
+    engine_title: str = "Voicemeeter"
+    master_title: str = "Casque"
 
 
 def make_label(text: str = "", kind: str = "", dim: bool = False, center: bool = False) -> QLabel:
@@ -119,47 +137,62 @@ def set_property(widget: QWidget, name: str, value) -> None:
 # Commandes d'une entrée
 # --------------------------------------------------------------------------- #
 class StripControls:
-    """Les commandes d'une entrée : VU-mètre, curseur de gain, Muet et Solo (et un bouton par envoi si on
-    le demande). Le conteneur les range ; cette classe les crée, les relie à `ctl` et les tient à jour."""
+    """Les commandes d'une entrée, celles de la console : fader et VU-mètre stéréo couchés, voyant de
+    saturation, valeur en dB, Muet et Solo (et un bouton par envoi si on le demande). Le conteneur les
+    range ; cette classe les crée, les relie à `ctl` et les tient à jour. Seul un geste de l'utilisateur
+    renvoie une commande : les valeurs venues du moteur ne repartent pas (pas de boucle)."""
 
-    def __init__(self, ctl, index: int, outputs: tuple[pm.Output, ...], routing: bool = True) -> None:
+    def __init__(self, ctl, index: int, outputs: tuple[pm.Output, ...], routing: bool = True,
+                 master: bool = False) -> None:
         self.index = index
-        self.meter = pw.MeterBar(False)
-        self.slider = pw.ResetSlider(Qt.Orientation.Horizontal, 0)
-        self.slider.setRange(*pm.GAIN_SLIDER_RANGE)
-        self.slider.setSingleStep(pm.GAIN_SLIDER_STEP)
-        self.slider.setPageStep(pm.GAIN_SLIDER_STEP * 4)
-        self.slider.setToolTip("Gain (double-clic : 0 dB)")
-        self.db_label = make_label("0.0 dB", kind="num", center=True)
-        self.mute = pw.toggle_button("M", tip="Muet", role="mute")
-        self.solo = pw.toggle_button("S", tip="Solo", role="solo")
+        scope = styles.MASTER_SCOPE if master else index
+        self.fader = Fader(orientation=Qt.Orientation.Horizontal)
+        self.fader.color_scope = scope
+        self.vu = VuMeter(channels=2, bar_width=VU_BAR_WIDTH, gap=VU_GAP, orientation=Qt.Orientation.Horizontal)
+        self.vu.color_scope = scope
+        self.clip = ClipLed()
+        self.value_label = QLabel()
+        self.value_label.setObjectName("faderValue")
+        self.value_label.setTextFormat(Qt.TextFormat.RichText)
+        self.mute = pw.toggle_button("Muet", tip="Couper cette entrée", role="mute")
+        self.solo = pw.toggle_button("Solo", tip="N'écouter que cette entrée (coupe les autres)", role="solo")
         self.routes: list[QPushButton] = []
         if routing:
             for output in outputs:
-                button = pw.toggle_button(output.bus or output.label, tip=f"Envoi vers {output.title}",
-                                          bus=output.kind)
+                button = pw.toggle_button(output.label, tip=f"Envoyer vers {output.title}", bus=output.kind)
                 button.clicked.connect(lambda checked=False, j=output.index: ctl.set_route(index, j, checked))
                 self.routes.append(button)
-        self.slider.valueChanged.connect(lambda value: self._on_gain(ctl, value))
+        self.fader.valueChanged.connect(lambda db: self._on_gain(ctl, db))
         self.mute.clicked.connect(lambda checked=False: ctl.set_mute(index, checked))
         self.solo.clicked.connect(lambda checked=False: ctl.set_solo(index, checked))
+        self.show_value(0.0)
 
-    def _on_gain(self, ctl, value: int) -> None:
-        db = pm.slider_to_gain(value)
-        self.db_label.setText(pm.format_db(db))
+    def _on_gain(self, ctl, db: float) -> None:
+        self.show_value(db)
         ctl.set_gain(self.index, db)
 
+    def show_value(self, db: float) -> None:
+        self.value_label.setText(f"{format_db(db)}<span style='color:{styles.TEXT_MUTED}; font-size:9px;'>"
+                                 " dB</span>")
+
+    def set_gain(self, db: float) -> None:
+        """Gain venu du moteur (ignoré pendant que l'utilisateur tient le fader)."""
+        self.fader.setValue(db)
+        if not self.fader.isInteracting():
+            self.show_value(db)
+
     def apply(self, strip: StripParams, solo: bool) -> None:
-        self.slider.set_quiet(pm.gain_to_slider(strip.gain))
-        if not self.slider.isSliderDown():
-            self.db_label.setText(pm.format_db(strip.gain))
+        self.set_gain(strip.gain)
         pw.set_checked(self.mute, strip.mute)
         pw.set_checked(self.solo, solo)
+        self.fader.setMuted(strip.mute)
+        set_property(self.value_label, "muted", bool(strip.mute))
         for j, button in enumerate(self.routes):
             pw.set_checked(button, j < len(strip.routes) and bool(strip.routes[j]))
 
     def apply_levels(self, pair) -> None:
-        self.meter.set_percent(pm.stereo_percent(pair))
+        self.vu.set_levels(tuple(pair) if pair else ())
+        self.clip.set_lit(self.vu.is_clipping())
 
 
 class Page(QWidget):
@@ -176,6 +209,9 @@ class Page(QWidget):
 
     def apply_names(self, names: list[str]) -> None:
         pass
+
+    def refresh_colors(self, opacity: float) -> None:
+        """Le thème ou les couleurs de REKA ont changé : recolorer ce qui est posé à la main."""
 
 
 class _MasterCtl:
@@ -201,10 +237,15 @@ class _MasterCtl:
 # Page principale : lignes de mixage et patchbay
 # --------------------------------------------------------------------------- #
 class StripRow(QFrame):
-    """Une entrée sur une ligne de mixage : nom, dB, Muet et Solo au-dessus, VU-mètre et curseur de gain
-    dessous. Sa hauteur est fixe (`ROW_H`) : le port du patchbay est pile à son milieu. Un clic sur la
-    ligne la sélectionne (ses réglages fins s'affichent sous le patchbay) ; le clic droit ouvre son menu.
-    La ligne du casque n'a ni Muet ni Solo, et ne se sélectionne pas."""
+    """Une entrée sur une ligne, comme dans le style Cantabile de la console : à gauche son nom, Muet et
+    Solo ; au milieu ses VST (clic : ouvrir, clic droit : bypass / supprimer, glisser : déplacer, « + » :
+    ajouter) ; puis, si on l'a demandé, son analyseur de spectre (le son après ses VST, des graves aux
+    aigus) ; à droite son volume, fader et VU-mètre stéréo couchés. Sa hauteur est fixe (`ROW_H`) : le
+    port du patchbay est pile à son milieu. Un clic sur la ligne la sélectionne (ses envois et sa position
+    s'affichent sous le patchbay) ; le clic droit ouvre son menu.
+
+    La ligne du casque n'a ni Muet ni Solo ni VST, ne se sélectionne pas, et montre à leur place
+    l'égaliseur animé de la console, au rythme du casque."""
 
     def __init__(self, ctl, index: int, name: str, *, virtual: bool = False, master: bool = False,
                  on_select: Callable[[int], None] | None = None) -> None:
@@ -213,33 +254,113 @@ class StripRow(QFrame):
         self.setProperty("selected", False)
         self.setFixedHeight(ROW_H)
         self._ctl, self._index, self._master, self._on_select = ctl, index, master, on_select
-        box = QVBoxLayout(self)
-        box.setContentsMargins(12, 7, 12, 7)
-        box.setSpacing(4)
-        top = QHBoxLayout()
-        top.setSpacing(5)
+        self.controls = StripControls(_MasterCtl(ctl) if master else ctl, index, (), routing=False, master=master)
+        self.fx: FxSection | None = None
+        self.visualizer: pw.SoundVisualizer | None = None
+        self.spectrum: SpectrumView | None = None
+        self.spectrum_section: QFrame | None = None
+        row = QHBoxLayout(self)
+        row.setContentsMargins(10, 5, 10, 5)
+        row.setSpacing(8)
+
+        head = QWidget()
+        head.setFixedWidth(ROW_HEAD_WIDTH)
+        head_box = QVBoxLayout(head)
+        head_box.setContentsMargins(0, 2, 0, 2)
+        head_box.setSpacing(6)
         self.name_label = make_label("", kind="title")
         self.name_label.setProperty("virtual", bool(virtual))      # entrée virtuelle : nom grisé, en italique
         self.name_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        self.controls = StripControls(_MasterCtl(ctl) if master else ctl, index, (), routing=False)
-        self.controls.db_label.setFixedWidth(58)
-        self.controls.db_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        self.controls.slider.setFixedHeight(16)
-        top.addWidget(self.name_label, 1)
-        top.addWidget(self.controls.db_label)
-        top.addSpacing(4)
-        top.addWidget(self.controls.mute)
-        top.addWidget(self.controls.solo)
+        head_box.addWidget(self.name_label)
+        buttons = QHBoxLayout()
+        buttons.setSpacing(4)
+        buttons.addWidget(self.controls.mute)
+        buttons.addWidget(self.controls.solo)
+        head_box.addLayout(buttons)
+        head_box.addStretch(1)
         if master:
             self.controls.mute.hide()
             self.controls.solo.hide()
-        box.addLayout(top)
-        box.addWidget(self.controls.meter)
-        box.addWidget(self.controls.slider)
+            head_box.addWidget(make_label("Sortie casque", dim=True))
+        row.addWidget(head)
+
+        if master:
+            self.visualizer = pw.SoundVisualizer()
+            self.visualizer.setFixedWidth(ROW_FX_WIDTH)
+            row.addWidget(self.visualizer)
+        else:
+            self.fx = FxSection(index, compact=True)
+            self.fx.setFixedWidth(ROW_FX_WIDTH)
+            self.fx.chainToggled.connect(lambda on: ctl.fx_chain(index, on))
+            self.fx.addRequested.connect(lambda: ctl.fx_add(index))
+            self.fx.openRequested.connect(lambda k: ctl.fx_open(index, k))
+            self.fx.bypassRequested.connect(lambda k, on: ctl.fx_bypass(index, k, on))
+            self.fx.removeRequested.connect(lambda k: ctl.fx_remove(index, k))
+            self.fx.measureRequested.connect(lambda k: ctl.fx_measure(index, k))
+            self.fx.moveRequested.connect(lambda strip, k, gap, copy: ctl.fx_move(strip, k, index, gap, copy))
+            row.addWidget(self.fx)
+            # Analyseur de spectre (REAPER ou moteur REKA) : comme dans la console, sur demande
+            self.spectrum_section = QFrame()
+            self.spectrum_section.setObjectName("section")
+            self.spectrum_section.setFixedWidth(ROW_SPECTRUM_WIDTH)
+            spectrum_box = QVBoxLayout(self.spectrum_section)
+            spectrum_box.setContentsMargins(4, 4, 4, 4)
+            self.spectrum = SpectrumView()
+            self.spectrum.color_scope = index
+            spectrum_box.addWidget(self.spectrum)
+            self.spectrum_section.hide()
+            row.addWidget(self.spectrum_section)
+
+        volume = QFrame()
+        volume.setObjectName("section")
+        volume_box = QHBoxLayout(volume)
+        volume_box.setContentsMargins(8, 2, 8, 2)
+        volume_box.setSpacing(6)
+        volume_box.addWidget(self.controls.clip, 0, Qt.AlignmentFlag.AlignVCenter)
+        body = QVBoxLayout()
+        body.setSpacing(2)
+        body.addStretch(1)
+        body.addWidget(self.controls.fader)
+        body.addWidget(self.controls.vu)
+        body.addStretch(1)
+        volume_box.addLayout(body, 1)
+        self.controls.value_label.setFixedWidth(ROW_VALUE_WIDTH)
+        self.controls.value_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        volume_box.addWidget(self.controls.value_label, 0, Qt.AlignmentFlag.AlignVCenter)
+        row.addWidget(volume, 1)
+        self.controls.fader.setToolTip(
+            ("Volume du casque" if master else "Volume de l'entrée")
+            + " : glisser pour régler · Maj = réglage fin · double-clic = 0 dB")
+        if not master:
+            self.setToolTip("Clic : ses envois et sa position à droite · clic droit : options")
         self.set_name(name)
+        self.apply_colors()
+
+    def apply_colors(self, opacity: float = 1.0) -> None:
+        """Couleurs de la console pour ce canal (⚙ → Couleurs) : Muet, nom et fond en feuille de style ; le
+        fader, le VU-mètre, le badge FX et les pills lisent les leurs en se redessinant."""
+        self.setStyleSheet(style.strip_sheet(self._index, self._master, opacity))
+        for widget in self.findChildren(QWidget):
+            widget.update()
+
+    def set_effects_visible(self, on: bool) -> None:
+        """VST de l'entrée affichés (réglage « Affichage », et moteur qui gère des effets)."""
+        if self.fx is not None:
+            self.fx.setVisible(on)
+
+    def set_spectrum_visible(self, on: bool) -> None:
+        """Analyseur de spectre de l'entrée affiché ou caché (il retombe à plat quand il se cache)."""
+        if self.spectrum_section is None or self.spectrum is None:
+            return
+        if not on:
+            self.spectrum.reset()
+        self.spectrum_section.setVisible(on)
+
+    def spectrum_shown(self) -> bool:
+        return self.spectrum_section is not None and not self.spectrum_section.isHidden()
 
     def set_name(self, name: str) -> None:
-        self.name_label.setText(pw.elide(name, 150, 12, True))
+        self.name_label.setText(pw.elide(name, ROW_HEAD_WIDTH, 12, True))
         self.name_label.setToolTip(name)
 
     def set_selected(self, on: bool) -> None:
@@ -271,7 +392,6 @@ class _Knob:
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(8)
         caption = make_label(title, kind="caption")
-        caption.setFixedWidth(38)
         self.slider = pw.ResetSlider(Qt.Orientation.Horizontal, 0)
         self.slider.setRange(*value_range)
         self.slider.setToolTip(f"{tip} (double-clic : neutre)")
@@ -295,49 +415,48 @@ class _Knob:
 
 
 class StripInspector(QFrame):
-    """Les réglages fins de l'entrée sélectionnée : envois vers les sorties, panoramique, compresseur et
-    gate. C'est ce que montrait l'ancien Mixeur, et les envois remplacent les pastilles de la Matrice."""
+    """Les réglages fins de l'entrée sélectionnée : envois vers les sorties (Monitor, Mic Out…, chacun dans
+    la couleur de son knob), position (panoramique), compresseur et gate (absents dans REKA)."""
 
     def __init__(self, ctl) -> None:
         super().__init__()
-        self.setProperty("kind", "box")
+        self.setProperty("kind", "col")
         self._ctl = ctl
         self._ctx = PulseContext()
         self._index = 0
         self._routes: list[QPushButton] = []
         box = QVBoxLayout(self)
-        box.setContentsMargins(CARD_PAD, 10, CARD_PAD, 12)
+        box.setContentsMargins(CARD_PAD, CARD_PAD - 2, CARD_PAD, CARD_PAD)
         box.setSpacing(8)
 
-        head = QHBoxLayout()
-        head.setSpacing(10)
-        head.addWidget(make_label("ENTRÉE SÉLECTIONNÉE", kind="caption"))
+        box.addWidget(make_label("Entrée sélectionnée", kind="caption"))
         self.title = make_label("", kind="heading")
         self.title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        head.addWidget(self.title, 1)
-        self.routes_caption = make_label("ENVOIS", kind="caption")
-        head.addWidget(self.routes_caption)
-        self._routes_box = QHBoxLayout()
+        self.title.setToolTip("Clic sur une ligne à gauche pour choisir l'entrée")
+        box.addWidget(self.title)
+        self.routes_caption = make_label("Envoyer vers", kind="caption")
+        box.addWidget(self.routes_caption)
+        self._routes_box = QGridLayout()
         self._routes_box.setSpacing(4)
-        head.addLayout(self._routes_box)
-        box.addLayout(head)
+        box.addLayout(self._routes_box)
 
         self.sliders = QWidget()
-        row = QHBoxLayout(self.sliders)
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(22)
-        self.pan = _Knob("PAN", pm.PAN_SLIDER_RANGE, "Panoramique", pm.pan_to_slider, pm.slider_to_pan,
+        row = QVBoxLayout(self.sliders)
+        row.setContentsMargins(0, 4, 0, 0)
+        row.setSpacing(8)
+        self.pan = _Knob("Position", pm.PAN_SLIDER_RANGE, "Position gauche / droite (double-clic : centre)",
+                         pm.pan_to_slider, pm.slider_to_pan,
                          lambda x: f"{x:+.2f}", lambda value: ctl.set_pan(self._index, value))
-        self.comp = _Knob("COMP", pm.KNOB_SLIDER_RANGE, "Compresseur", pm.knob_to_slider, pm.slider_to_knob,
+        self.comp = _Knob("Compresseur", pm.KNOB_SLIDER_RANGE, "Compresseur", pm.knob_to_slider, pm.slider_to_knob,
                           lambda x: f"{x:.1f}", lambda value: ctl.set_comp(self._index, value))
-        self.gate = _Knob("GATE", pm.KNOB_SLIDER_RANGE, "Gate", pm.knob_to_slider, pm.slider_to_knob,
+        self.gate = _Knob("Gate", pm.KNOB_SLIDER_RANGE, "Gate", pm.knob_to_slider, pm.slider_to_knob,
                           lambda x: f"{x:.1f}", lambda value: ctl.set_gate(self._index, value))
         for knob in (self.pan, self.comp, self.gate):
             row.addWidget(knob.group, 1)
         box.addWidget(self.sliders)
 
     def rebuild(self, ctx: PulseContext) -> None:
-        """Un bouton d'envoi par sortie (A1, B1…), refaits quand les sorties changent."""
+        """Un bouton d'envoi par sortie (Monitor, Mic Out…), refaits quand les sorties changent."""
         self._ctx = ctx
         while self._routes_box.count():
             item = self._routes_box.takeAt(0)
@@ -347,18 +466,18 @@ class StripInspector(QFrame):
                 widget.deleteLater()
         self._routes = []
         if ctx.routing:
-            for output in ctx.outputs:
-                button = pw.toggle_button(output.bus or output.label, tip=f"Envoi vers {output.title}",
-                                          bus=output.kind)
+            for n, output in enumerate(ctx.outputs):
+                button = pw.toggle_button(output.label, tip=f"Envoyer vers {output.title}", bus=output.kind)
                 button.clicked.connect(
                     lambda checked=False, j=output.index: self._ctl.set_route(self._index, j, checked))
                 self._routes.append(button)
-                self._routes_box.addWidget(button)
+                self._routes_box.addWidget(button, n // 2, n % 2)
         self.routes_caption.setVisible(bool(self._routes))
 
     def show_strip(self, index: int, name: str, strip: StripParams | None) -> None:
         self._index = index
         self.title.setText(name)
+        self.refresh_colors()
         if strip is None:                         # le moteur n'a encore rien envoyé
             self.sliders.setVisible(False)
             return
@@ -376,11 +495,16 @@ class StripInspector(QFrame):
             self.comp.show_value(dynamics[0])
             self.gate.show_value(dynamics[1])
 
+    def refresh_colors(self) -> None:
+        """Chaque envoi dans la couleur de son knob pour l'entrée affichée (⚙ → Couleurs)."""
+        for j, button in enumerate(self._routes):
+            button.setStyleSheet(style.checked_sheet(style.send_color(j, self._index)))
+
 
 class PatchbayPage(Page):
-    """La page principale. À gauche, dans une carte : les lignes de mixage des entrées, le patchbay qui les
-    relie aux sorties (chaque point d'entrée est à la hauteur de sa ligne) et, dessous, les réglages de
-    l'entrée sélectionnée. À droite : les effets de chaque entrée et le journal des actions.
+    """La page principale. À gauche, dans une carte : les lignes des entrées (nom, VST, volume), le patchbay
+    qui les relie aux sorties (chaque point d'entrée est à la hauteur de sa ligne). À droite : les envois et
+    la position de l'entrée sélectionnée, et le journal des actions.
 
     Sans routage (mode autonome) il n'y a ni patchbay ni envois : il reste les lignes de mixage."""
 
@@ -390,10 +514,12 @@ class PatchbayPage(Page):
         self._ctx = PulseContext()
         self._params: MixerParams | None = None
         self._selected = 0
-        self._side_shown = (True, True)           # (effets, journal) : réglage « Affichage » des paramètres
+        self._side_shown = (True, True)           # (VST des lignes, journal) : réglage « Affichage »
+        self._spectrum = False                    # analyseur de spectre dans chaque ligne
         self.rows: list[StripRow] = []
         self.master: StripRow | None = None
         self._left: QWidget | None = None
+        self._left_routing = True
 
         root = QHBoxLayout(self)
         root.setContentsMargins(PAGE_MARGIN, PAGE_MARGIN, PAGE_MARGIN, PAGE_MARGIN)
@@ -401,9 +527,9 @@ class PatchbayPage(Page):
 
         card, box = make_card()
         head = QHBoxLayout()
-        self.engine_title = make_label("VOICEMEETER", kind="caption")
-        self.tip_label = make_label("Tire un câble d'une entrée vers une sortie · clic sur un câble : le couper",
-                                    dim=True)
+        self.engine_title = make_label("Voicemeeter", kind="caption")
+        self.tip_label = make_label("Glisse le rond d'une entrée vers une sortie pour l'y envoyer · "
+                                    "clic sur un câble pour le couper · clic droit : options", dim=True)
         head.addWidget(self.engine_title)
         head.addStretch(1)
         head.addWidget(self.tip_label)
@@ -414,16 +540,17 @@ class PatchbayPage(Page):
         self._board.setContentsMargins(0, 0, 4, 6)
         self._board.setSpacing(0)
         self.patch = pw.PatchbayWidget(ctl)
-        self._board.addWidget(self.patch, 3, Qt.AlignmentFlag.AlignTop)
+        self._board.addWidget(self.patch, 2, Qt.AlignmentFlag.AlignTop)
         self._board.addStretch(0)
         self.scroll = make_scroll(horizontal=True)
         self.scroll.setWidget(self.board)
         box.addWidget(self.scroll, 1)
 
-        self.inspector = StripInspector(ctl)
-        box.addWidget(self.inspector)
-        self.legend = make_label("Trait plein : bus A (matériel) · tirets : bus B (virtuel) · pointillés orange : "
-                                 "entrée virtuelle vers un bus B (risque de boucle).", dim=True)
+        self.legend = make_label("Câbles aux couleurs des knobs d'envoi · trait plein : sortie physique (A) · "
+                                 "tirets : virtuelle (B) · pointillés ambre : risque d'écho", dim=True)
+        self.legend.setToolTip("Chaque câble a la couleur du knob de sa sortie dans la console (⚙ → Couleurs). "
+                               "Pointillés ambre : entrée virtuelle envoyée vers une sortie virtuelle, "
+                               "le son peut revenir en boucle (écho).")
         self.legend.setWordWrap(True)
         box.addWidget(self.legend)
         root.addWidget(card, 1)
@@ -433,24 +560,24 @@ class PatchbayPage(Page):
         side_box = QVBoxLayout(self.side)
         side_box.setContentsMargins(0, 0, 0, 0)
         side_box.setSpacing(GAP)
-        self.fx_card, fx_box = make_card("EFFETS · PAR ENTRÉE")
-        self.effects = EffectsPanel(ctl, columns=1)
-        fx_box.addWidget(self.effects, 1)
+        self.inspector = StripInspector(ctl)
+        side_box.addWidget(self.inspector)
         self.log_card, log_box = make_card()
         log_head = QHBoxLayout()
-        log_head.addWidget(make_label("JOURNAL DES ACTIONS", kind="caption"))
+        log_head.addWidget(make_label("Journal", kind="caption"))
         log_head.addStretch(1)
-        clear = QPushButton("VIDER")
+        clear = QPushButton("Vider")
         clear.setProperty("kind", "ghost")
         clear.clicked.connect(lambda _checked=False: ctl.clear_log())
         log_head.addWidget(clear)
         log_box.addLayout(log_head)
+        self._log_text = ""
+        self._banner: pm.LogoFrame | None = None
         self.log_view = QPlainTextEdit()
         self.log_view.setReadOnly(True)
         self.log_view.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
         log_box.addWidget(self.log_view, 1)
         self.log_card.setMinimumHeight(LOG_MIN_HEIGHT)
-        side_box.addWidget(self.fx_card, 3)
         side_box.addWidget(self.log_card, 1)
         root.addWidget(self.side)
 
@@ -459,12 +586,10 @@ class PatchbayPage(Page):
         """La colonne des lignes de mixage. L'espacement et le titre sont calculés pour que la ligne `i`
         commence à `PATCH_HEAD_H + i × PATCH_ROW_H` : c'est là que le patchbay place son port."""
         left = QWidget()
-        left.setMinimumWidth(STRIPS_MIN_WIDTH)
-        left.setMaximumWidth(STRIPS_MAX_WIDTH if routing else STRIPS_SOLO_WIDTH)
         column = QVBoxLayout(left)
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(pm.PATCH_ROW_GAP)
-        header = make_label("ENTRÉES", kind="caption")
+        header = make_label("Entrées", kind="caption")
         header.setFixedHeight(pm.PATCH_HEAD_H - pm.PATCH_ROW_GAP)
         header.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         column.addWidget(header)
@@ -478,9 +603,11 @@ class PatchbayPage(Page):
         rule = make_frame("rule")
         rule.setFixedHeight(1)
         column.addWidget(rule)
-        self.master = StripRow(self._ctl, len(ctx.names), ctx.master_title.capitalize(), master=True)
+        self.master = StripRow(self._ctl, len(ctx.names), ctx.master_title, master=True)
         column.addWidget(self.master)
         column.addStretch(1)
+        self._left_routing = routing
+        self.refresh_colors(self._ctl.panel_opacity())
         return left
 
     def rebuild(self, ctx: PulseContext) -> None:
@@ -497,26 +624,80 @@ class PatchbayPage(Page):
             self._left.hide()
             self._left.deleteLater()
         self._left = self._build_strips(ctx, routing)
-        self._board.insertWidget(0, self._left, 2, Qt.AlignmentFlag.AlignTop)       # [lignes, patchbay, ressort]
+        self._board.insertWidget(0, self._left, 3, Qt.AlignmentFlag.AlignTop)       # [lignes, patchbay, ressort]
         self._board.setStretch(2, 0 if routing else 1)
         self._update_side()
         self._show_selected()
 
     # ------------------------------------------------------- colonne de droite
     def set_side(self, effects: bool, log: bool) -> None:
-        """Affiche ou cache les effets et le journal (réglage « Affichage » des paramètres)."""
+        """Affiche ou cache les VST des lignes et le journal (réglage « Affichage » des paramètres)."""
         self._side_shown = (bool(effects), bool(log))
         self._update_side()
 
+    def _effects_shown(self) -> bool:
+        return self._side_shown[0] and self._ctx.fx
+
+    def set_spectrum(self, on: bool) -> None:
+        """Affiche (ou cache) l'analyseur de spectre de chaque ligne (⚙ → Interface → Spectre)."""
+        self._spectrum = bool(on)
+        self._update_side()
+
+    def spectrum_shown(self) -> bool:
+        return self._spectrum
+
+    def apply_spectrum(self, bands: list) -> None:
+        """Bandes de chaque entrée (None : entrée muette), venues du moteur d'effets."""
+        if not self._spectrum:
+            return
+        for row, strip_bands in zip(self.rows, bands):
+            if row.spectrum is not None:
+                row.spectrum.set_bands(strip_bands)
+
     def _update_side(self) -> None:
-        effects, log = self._side_shown
-        show_effects = effects and self._ctx.fx
-        self.fx_card.setVisible(show_effects)
-        self.log_card.setVisible(log)
-        self.side.setVisible(show_effects or log)
+        shown = self._effects_shown()
+        for row in self.rows:
+            row.set_effects_visible(shown)
+            row.set_spectrum_visible(self._spectrum)
+        if self._left is not None:
+            extra = SPECTRUM_EXTRA_WIDTH if self._spectrum else 0
+            self._left.setMinimumWidth((STRIPS_MIN_WIDTH if shown else STRIPS_MIN_WIDTH - ROW_FX_WIDTH) + extra)
+            self._left.setMaximumWidth((STRIPS_MAX_WIDTH if self._left_routing else STRIPS_SOLO_WIDTH) + extra)
+        self.log_card.setVisible(self._side_shown[1])
+
+    def fx_sections(self) -> list[tuple[int, FxSection]]:
+        """(index de l'entrée, zone des VST) de chaque ligne : la fenêtre les tient à jour comme ceux de la
+        console (plugins, moteur joignable, latence, charge)."""
+        return [(row.controls.index, row.fx) for row in self.rows if row.fx is not None]
 
     def show_log(self, text: str) -> None:
-        self.log_view.setPlainText(text)
+        """Les lignes du journal (la plus récente d'abord), sous le logo s'il est affiché."""
+        self._log_text = text
+        self._render_log()
+
+    def set_banner(self, frame: pm.LogoFrame | None) -> None:
+        """Une image du logo REKA animé, en tête du journal (None : pas de logo)."""
+        self._banner = frame
+        self._render_log()
+
+    def banner(self) -> pm.LogoFrame | None:
+        return self._banner
+
+    def _render_log(self) -> None:
+        colors = {pm.ROLE_LOGO: style.ACCENT, pm.ROLE_SHINE: style.TEXT, pm.ROLE_TAGLINE: style.DIM,
+                  pm.ROLE_WAVE: styles.mix(style.DANGER, style.ACCENT, 0.25)}     # le trait de pouls du logo
+        parts: list[str] = []
+        if self._banner:
+            parts += ["".join(f'<span style="color:{colors.get(role, style.DIM)};'
+                              f' font-size:{11 if role == pm.ROLE_TAGLINE else LOGO_FONT_PX}px">'
+                              f'{_html_text(text)}</span>' for text, role in line) for line in self._banner]
+            parts.append("")
+        parts += [f'<span style="color:{style.DIM}">{_html_text(line)}</span>'
+                  for line in self._log_text.splitlines()]
+        self.log_view.clear()
+        if parts:
+            self.log_view.appendHtml("<br>".join(parts))
+            self.log_view.verticalScrollBar().setValue(0)
 
     # ------------------------------------------------------------- sélection
     def selected(self) -> int:
@@ -546,10 +727,7 @@ class PatchbayPage(Page):
         for index, (row, strip) in enumerate(zip(self.rows, params.strips)):
             row.controls.apply(strip, solos[index] if index < len(solos) else False)
         if self.master is not None:
-            slider = self.master.controls.slider
-            slider.set_quiet(pm.gain_to_slider(params.headphone_gain))
-            if not slider.isSliderDown():
-                self.master.controls.db_label.setText(pm.format_db(params.headphone_gain))
+            self.master.controls.set_gain(params.headphone_gain)
         self.patch.set_state(pm.routes_on(params, len(self._ctx.outputs)),
                              frozenset(i for i, strip in enumerate(params.strips) if strip.mute))
         self._show_selected()
@@ -559,12 +737,21 @@ class PatchbayPage(Page):
             row.controls.apply_levels(pair)
         if self.master is not None:
             self.master.controls.apply_levels(levels.master)
+            if self.master.visualizer is not None:
+                self.master.visualizer.set_levels(tuple(levels.master))
 
     def apply_names(self, names: list[str]) -> None:
         for row, name in zip(self.rows, names):
             row.set_name(name)
         self.patch.set_names(names)
         self._show_selected()
+
+    def refresh_colors(self, opacity: float) -> None:
+        for row in [*self.rows, *([self.master] if self.master is not None else [])]:
+            row.apply_colors(opacity)
+        self._render_log()                        # le logo du journal prend les couleurs du thème
+        self.inspector.refresh_colors()
+        self.patch.update()
 
 
 # --------------------------------------------------------------------------- #
@@ -595,7 +782,7 @@ class EffectsPanel(QWidget):
         refresh.setToolTip("Relire les effets")
         refresh.clicked.connect(lambda _checked=False: self.refresh(force=True))
         self.filter = QLineEdit()
-        self.filter.setPlaceholderText("filtrer les plugins…")
+        self.filter.setPlaceholderText("Filtrer les plugins…")
         self.filter.textChanged.connect(lambda _text: self.refresh())
         top.addWidget(self.project_button)
         top.addWidget(refresh)
@@ -669,11 +856,11 @@ class EffectsPanel(QWidget):
         layout.setSpacing(5)
         suffix = f"  ({len(rows)})" if rows else ""
         if track is not None and not getattr(track, "fx_enabled", True):
-            suffix += "  [CHAÎNE EN BYPASS]"
+            suffix += "  · effets coupés"
         title = QPushButton(f"{index + 1}. {name}{suffix}")
         title.setProperty("kind", "link")
         title.setEnabled(track is not None and self._reaper_ok)
-        title.setToolTip("Clic : activer ou bypasser toute la chaîne d'effets de cette entrée")
+        title.setToolTip("Clic : couper ou rétablir tous les effets de cette entrée")
         title.clicked.connect(lambda _checked=False, i=index: self._ctl.chain_toggle(i))
         layout.addWidget(title)
         if not rows:
@@ -701,9 +888,14 @@ class EffectsPage(Page):
     def __init__(self, ctl) -> None:
         super().__init__()
         layout = page_layout(self)
-        layout.addWidget(make_label("EFFETS · TRAITEMENT PAR ENTRÉE", kind="caption"))
+        layout.addWidget(make_label("Effets par entrée", kind="caption"))
         self.panel = EffectsPanel(ctl, columns=3)
         layout.addWidget(self.panel, 1)
+
+
+def _html_text(text: str) -> str:
+    """Texte brut → HTML du journal : caractères spéciaux échappés, espaces gardées (logo en ASCII)."""
+    return html.escape(text, quote=False).replace(" ", "&nbsp;")
 
 
 def logo_pixmap(path: str, height: int) -> QPixmap | None:

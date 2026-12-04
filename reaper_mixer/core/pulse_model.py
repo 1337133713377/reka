@@ -33,15 +33,15 @@ TAB_PATCH, TAB_FX, TAB_SETTINGS = "patch", "fx", "settings"
 # L'écran principal (Patchbay) réunit l'ancien tableau de bord, le mixeur et la matrice : les câbles,
 # le mixage de chaque entrée, les effets et le journal tiennent sur une seule page.
 TABS: tuple[tuple[str, str], ...] = (
-    (TAB_PATCH, "PATCHBAY"), (TAB_FX, "EFFETS"), (TAB_SETTINGS, "PARAMÈTRES"))
+    (TAB_PATCH, "Routing"), (TAB_FX, "Effets"), (TAB_SETTINGS, "Réglages"))
 TAB_IDS = tuple(tab for tab, _ in TABS)
 DEFAULT_TAB = TAB_PATCH
 
 
 def main_tab_label(routing: bool) -> str:
-    """Nom de l'onglet principal : « PATCHBAY » quand il y a des câbles à tirer, « CONSOLE » sinon
+    """Nom de l'onglet principal : « Routing » quand il y a des câbles à tirer, « Mixage » sinon
     (mode autonome : des entrées à mixer, pas de sorties)."""
-    return "PATCHBAY" if routing else "CONSOLE"
+    return "Routing" if routing else "Mixage"
 
 
 def tab_label(tab: str, routing: bool = True) -> str:
@@ -206,13 +206,13 @@ def stats_compact_html(s: Stats, routing: bool = True) -> str:
 # Le patchbay se dessine à droite des lignes de mixage : chaque port d'entrée est à la hauteur de la ligne
 # de son entrée (pas vertical `PATCH_ROW_H`, dont `PATCH_ROW_GAP` d'espace entre deux lignes), et les sorties
 # se répartissent sur la même hauteur. La largeur suit la fenêtre : les câbles s'allongent avec elle.
-PATCH_ROW_H = 72                               # pas vertical d'une entrée (ligne de mixage + espace)
+PATCH_ROW_H = 92                               # pas vertical d'une entrée (ligne de mixage + espace)
 PATCH_ROW_GAP = 8
 PATCH_HEAD_H = 28                              # bandeau des titres « ENTRÉES » / « SORTIES »
 PATCH_PORT_R = 7
 PATCH_PORT_PAD = 18                            # du bord gauche au centre d'un port d'entrée
-PATCH_LABEL_W = 170                            # place des noms de sortie, à droite des ports
-PATCH_MIN_WIDTH = 340
+PATCH_LABEL_W = 124                            # place des noms de sortie, à droite des ports
+PATCH_MIN_WIDTH = 220
 PATCH_OUT_GAP = 32                             # écart minimal entre deux ports de sortie
 PATCH_CABLE_TOLERANCE = 6.0
 PATCH_CABLE_MIN_BEND = 30.0                    # écart horizontal minimal des points de contrôle
@@ -377,6 +377,77 @@ class PulseLog:
 
 
 # --------------------------------------------------------------------------- #
+# Journal : logo REKA animé au lancement
+# --------------------------------------------------------------------------- #
+# Le logo en ASCII se dessine de gauche à droite, un reflet le traverse, puis une onde (le trait de pouls du
+# logo) défile dessous pendant que la devise s'écrit. Chaque image est une suite de lignes, chaque ligne une
+# suite de segments (texte, rôle) : la vue donne une couleur du thème à chaque rôle.
+LOGO = (
+    " ___  ___  _  __   _   ",
+    "| _ \\| __|| |/ /  /_\\  ",
+    "|   /| _| | ' <  / _ \\ ",
+    "|_|_\\|___||_|\\_\\/_/ \\_\\",
+)
+LOGO_WIDTH = max(len(line) for line in LOGO)
+LOGO_WAVE = "_,.-'`'-.,"                       # motif de l'onde, répété
+LOGO_FRAME_MS = 45
+LOGO_STEP = 2                                  # colonnes révélées (ou lettres écrites) par image
+LOGO_SHINE = 3                                 # largeur du reflet
+ROLE_LOGO, ROLE_SHINE, ROLE_WAVE, ROLE_TAGLINE = "logo", "shine", "wave", "tagline"
+
+Segment = tuple[str, str]
+LogoLine = tuple[Segment, ...]
+LogoFrame = tuple[LogoLine, ...]
+
+
+def _segments(text: str, role_at: Callable[[int], str]) -> LogoLine:
+    """Découpe `text` en segments de même rôle (`role_at(colonne)`)."""
+    segments: list[list[str]] = []
+    for column, char in enumerate(text):
+        role = role_at(column)
+        if segments and segments[-1][1] == role:
+            segments[-1][0] += char
+        else:
+            segments.append([char, role])
+    return tuple((chunk, role) for chunk, role in segments)
+
+
+def logo_wave(shift: int = 0, width: int = LOGO_WIDTH) -> str:
+    """L'onde sous le logo, décalée de `shift` colonnes (elle défile vers la gauche)."""
+    pattern = LOGO_WAVE * (width // len(LOGO_WAVE) + 2)
+    start = shift % len(LOGO_WAVE)
+    return pattern[start:start + width]
+
+
+def _frame(logo_role: Callable[[int], str], columns: int = LOGO_WIDTH, wave: str = "",
+           tagline: str = "") -> LogoFrame:
+    lines = [_segments(line[:columns].rstrip(), logo_role) for line in LOGO]
+    lines.append(((wave, ROLE_WAVE),) if wave else ())
+    lines.append(((tagline, ROLE_TAGLINE),) if tagline else ())
+    return tuple(lines)
+
+
+def logo_final(tagline: str) -> LogoFrame:
+    """L'image qui reste dans le journal : le logo, l'onde et la devise."""
+    return _frame(lambda _column: ROLE_LOGO, wave=logo_wave(0), tagline=tagline)
+
+
+def logo_frames(tagline: str) -> list[LogoFrame]:
+    """Toutes les images de l'animation, la dernière étant `logo_final` (≈ 2 s à `LOGO_FRAME_MS`)."""
+    frames: list[LogoFrame] = []
+    for columns in range(LOGO_STEP, LOGO_WIDTH + LOGO_STEP, LOGO_STEP):          # 1. le logo se dessine
+        edge = columns - LOGO_STEP
+        frames.append(_frame(lambda c, edge=edge: ROLE_SHINE if c >= edge else ROLE_LOGO, columns))
+    for start in range(-LOGO_SHINE, LOGO_WIDTH + 1, LOGO_STEP):                  # 2. un reflet le traverse
+        frames.append(_frame(lambda c, start=start: ROLE_SHINE if start <= c < start + LOGO_SHINE else ROLE_LOGO,
+                             wave=logo_wave(len(frames))))
+    for typed in range(LOGO_STEP, len(tagline) + LOGO_STEP, LOGO_STEP):          # 3. la devise s'écrit
+        frames.append(_frame(lambda _c: ROLE_LOGO, wave=logo_wave(len(frames)), tagline=tagline[:typed]))
+    frames.append(logo_final(tagline))
+    return frames
+
+
+# --------------------------------------------------------------------------- #
 # Presets
 # --------------------------------------------------------------------------- #
 PRESET_NAME_MAX = 40
@@ -482,7 +553,7 @@ def strip_menu(name: str, mute: bool, solo: bool, routes: Sequence[tuple[str, bo
     if pan:
         items.append(item("Pan → centre", "pan:center"))
     if routing and routes:
-        items += [SEP, header("ROUTAGE")]
+        items += [SEP, header("Envoyer vers")]
         items += [item(f"→ {label}", f"route:{j}", checked=on) for j, (label, on) in enumerate(routes)]
         items.append(item("Couper tous les câbles", "cut_all", enabled=any(on for _, on in routes)))
     if rename:
@@ -531,9 +602,9 @@ class FxRow:
     def tags(self) -> tuple[str, ...]:
         tags = []
         if not self.enabled:
-            tags.append("BYPASS")
+            tags.append("coupé")
         if self.open:
-            tags.append("OUVERT")
+            tags.append("ouvert")
         if self.latency_ms is not None and self.latency_ms >= 0.05:
             tags.append(f"+{self.latency_ms:.1f} ms")
         return tuple(tags)
@@ -579,38 +650,8 @@ def fx_signature(tracks: Sequence[Any]) -> tuple:
 
 
 # --------------------------------------------------------------------------- #
-# Paramètres : couleur d'accent et recherche
+# Paramètres : recherche
 # --------------------------------------------------------------------------- #
-@dataclass(frozen=True)
-class Accent:
-    """Une couleur d'accent de l'écran principal : le dégradé des onglets et des boutons actifs va de
-    `blue` à `teal` ; `soft` colore les câbles du bus B et le nom de l'application."""
-
-    key: str
-    name: str
-    blue: str
-    soft: str
-    teal: str
-
-
-ACCENTS: tuple[Accent, ...] = (
-    Accent("ocean", "Océan", "#1f7fb5", "#4aa3dc", "#2fc4d0"),        # les couleurs du logo
-    Accent("violet", "Violet", "#6a4fd8", "#9d8cf2", "#b062e8"),
-    Accent("emerald", "Émeraude", "#17805a", "#42bf8b", "#52c97a"),
-    Accent("sunset", "Coucher de soleil", "#c8431f", "#ee7a4a", "#e0822a"),
-    Accent("rose", "Rose", "#b02a73", "#e0609f", "#d4509a"),
-)
-DEFAULT_ACCENT = "violet"            # REKA Pulse : violet par défaut
-
-
-def accent_by_key(key: Any) -> Accent:
-    """L'accent de ce nom, ou celui d'origine (clé absente, inconnue ou abîmée dans la config)."""
-    for accent in ACCENTS:
-        if accent.key == key:
-            return accent
-    return next(accent for accent in ACCENTS if accent.key == DEFAULT_ACCENT)
-
-
 def _plain(text: Any) -> str:
     """Texte sans accents ni majuscules (« Écran » → « ecran ») pour comparer."""
     decomposed = unicodedata.normalize("NFD", str(text or ""))

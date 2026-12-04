@@ -1,11 +1,12 @@
 """
 Choix de l'écran principal au lancement : la console REKA habituelle, ou
-l'écran Pulse (patchbay, effets par entrée, journal), repris de VoiceConnector.
+l'écran Pulse (une ligne par entrée avec ses VST, câbles vers les sorties, journal), repris de
+VoiceConnector.
 
 Affiché au premier lancement après le choix des moteurs, puis à chaque
 démarrage si « Me demander à chaque démarrage » est coché. On change aussi
 d'écran à chaud : ⚙ → Interface → Écran principal, bouton « Écran Pulse » du
-Master, ou Paramètres → Écran principal sur l'écran Pulse.
+Master, ou bouton « Console REKA » / Réglages → Écran principal sur l'écran Pulse.
 `REKA.exe --view pulse` (ou console) saute la question.
 """
 
@@ -52,7 +53,7 @@ class ViewDialog(QDialog):
         layout.addLayout(header)
         layout.addWidget(_wrapped(
             "Tu pourras changer à tout moment dans les réglages (⚙ → Interface → Écran principal, "
-            "ou Paramètres sur l'écran Pulse), ou avec le bouton « Écran Pulse » du Master.",
+            "ou Réglages sur l'écran Pulse), ou avec le bouton « Écran Pulse » du Master.",
             DIALOG_WIDTH - 36))
 
         group = QGroupBox("Écran principal")

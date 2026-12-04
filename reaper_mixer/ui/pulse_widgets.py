@@ -1,6 +1,10 @@
 """
-Éléments graphiques de l'écran principal : VU-mètre dégradé, curseur à réinitialisation, voyant,
-boutons à bascule, menu contextuel et Patchbay (câbles qu'on tire d'une entrée vers une sortie).
+Éléments graphiques de l'écran Pulse : égaliseur animé, curseur à réinitialisation, voyant, boutons à
+bascule, menu contextuel et Patchbay (câbles qu'on tire d'une entrée vers une sortie). Les faders, VU-mètres
+et pills d'effets des lignes sont ceux de la console (ui.fader, ui.vu_meter, ui.strip_widget.FxSection).
+
+Tout est peint aux couleurs de la console REKA (`pulse_style`, relu dans le thème en cours) : un câble prend
+la couleur du knob d'envoi de sa sortie (Monitor, Mic Out…), celle de son canal s'il en a une.
 """
 
 from __future__ import annotations
@@ -11,73 +15,78 @@ from PySide6.QtWidgets import QMenu, QPushButton, QSizePolicy, QSlider, QWidget
 
 from core import pulse_model as pm
 from ui import pulse_style as style
+from ui import styles
+from ui.master_widget import VISUALIZER_MS, Visualizer
 
 
 # --------------------------------------------------------------------------- #
 # Petits éléments
 # --------------------------------------------------------------------------- #
-class MeterBar(QWidget):
-    """VU-mètre : piste arrondie, remplissage dégradé bleu → turquoise → ambre → rouge (0 … 100 %)."""
+class SoundVisualizer(Visualizer):
+    """L'égaliseur animé de la console (style « Lecteur 2000 »), aux couleurs du thème : des barres qui
+    dansent au niveau du casque, sur la ligne du casque. Animé selon le réglage des animations (aucune
+    animation : il se cache) ; il s'arrête quand l'écran Pulse n'est pas affiché."""
 
-    def __init__(self, vertical: bool = True, parent: QWidget | None = None) -> None:
+    def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self._vertical = vertical
-        self._percent = 0.0
-        if vertical:
-            self.setFixedWidth(10)
-            self.setMinimumHeight(40)
+        self.setMinimumHeight(0)
+        self.setMaximumHeight(16777215)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.setToolTip("Égaliseur animé au rythme du casque")
+
+    @staticmethod
+    def animated() -> bool:
+        return bool(VISUALIZER_MS.get(styles.ANIMATIONS))
+
+    def refresh_animation(self) -> None:
+        interval = VISUALIZER_MS.get(styles.ANIMATIONS)
+        if interval and self.isVisible():
+            self._timer.start(interval)
         else:
-            self.setFixedHeight(6)
-            self.setMinimumWidth(40)
+            self._timer.stop()
 
-    def percent(self) -> float:
-        return self._percent
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        self.refresh_animation()
 
-    def set_percent(self, percent: float) -> None:
-        percent = max(0.0, min(100.0, float(percent)))
-        if round(percent, 1) == round(self._percent, 1):
-            return
-        self._percent = percent
-        self.update()
+    def hideEvent(self, event) -> None:  # noqa: N802
+        super().hideEvent(event)
+        self._timer.stop()
 
-    def _fill_brush(self, width: int, height: int) -> QBrush:
-        if self._vertical:
-            gradient = QLinearGradient(0.0, float(height), 0.0, 0.0)
-        else:
-            gradient = QLinearGradient(0.0, 0.0, float(width), 0.0)
-        for position, color in ((0.0, style.BLUE), (0.55, style.TEAL), (0.80, style.GREEN),
-                                (0.90, style.AMBER), (1.0, style.RED)):
-            gradient.setColorAt(position, QColor(color))
-        return QBrush(gradient)
-
-    def paintEvent(self, _event) -> None:  # noqa: N802 (API Qt)
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        width, height = self.width(), self.height()
-        rect = QRectF(0.5, 0.5, width - 1.0, height - 1.0)
-        radius = min(3.0, rect.width() / 2.0, rect.height() / 2.0)
-        track = QPainterPath()
-        track.addRoundedRect(rect, radius, radius)
-        painter.fillPath(track, QColor(style.TRACK))
-        if self._percent > 0.0:
-            painter.save()
-            painter.setClipPath(track)
-            if self._vertical:
-                filled = (height - 2) * self._percent / 100.0
-                painter.fillRect(QRectF(1.0, height - 1.0 - filled, width - 2.0, filled),
-                                 self._fill_brush(width, height))
-            else:
-                filled = (width - 2) * self._percent / 100.0
-                painter.fillRect(QRectF(1.0, 1.0, filled, height - 2.0), self._fill_brush(width, height))
-            painter.restore()
-        painter.setPen(QPen(QColor(style.LINE), 1))
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawRoundedRect(rect, radius, radius)
-        painter.end()
+    def paintEvent(self, _event) -> None:  # noqa: N802
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rect = QRectF(0.5, 0.5, self.width() - 1.0, self.height() - 1.0)
+        radius = styles.rad(6)
+        p.setPen(QPen(QColor(style.LINE_SOFT), 1))
+        p.setBrush(QColor(style.TRACK))
+        p.drawRoundedRect(rect, radius, radius)
+        inner = rect.adjusted(6, 6, -6, -6)
+        bands = len(self._bars)
+        gap = 3.0
+        width = (inner.width() - gap * (bands - 1)) / bands
+        base = styles.accent("vu", styles.MASTER_SCOPE)
+        gradient = QLinearGradient(0, inner.bottom(), 0, inner.top())
+        gradient.setColorAt(0.0, QColor(base))
+        gradient.setColorAt(0.65, QColor(base))
+        gradient.setColorAt(0.85, QColor(styles.VU_YELLOW))
+        gradient.setColorAt(1.0, QColor(styles.VU_RED))
+        p.setPen(Qt.PenStyle.NoPen)
+        for n in range(bands):
+            x = inner.left() + n * (width + gap)
+            p.setBrush(styles.color(base, 0.10))
+            p.drawRoundedRect(QRectF(x, inner.top(), width, inner.height()), 1.5, 1.5)
+            height = inner.height() * self._bars[n]
+            if height > 0.5:
+                p.setBrush(QBrush(gradient))
+                p.drawRoundedRect(QRectF(x, inner.bottom() - height, width, height), 1.5, 1.5)
+            cap_y = inner.bottom() - inner.height() * self._caps[n]
+            p.fillRect(QRectF(x, max(inner.top(), cap_y - 2), width, 1.5), QColor(style.TEXT))
+        p.end()
 
 
 class Led(QWidget):
-    """Voyant rond : vert avec un halo quand tout répond, rouge sinon."""
+    """Voyant rond, comme celui du Master : couleur d'accent avec un halo quand tout répond, rouge sinon."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -95,7 +104,7 @@ class Led(QWidget):
     def paintEvent(self, _event) -> None:  # noqa: N802
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        color = QColor(style.GREEN if self._on else style.RED)
+        color = QColor(style.ACCENT if self._on else style.DANGER)
         halo = QColor(color)
         halo.setAlpha(70)
         painter.setPen(Qt.PenStyle.NoPen)
@@ -130,18 +139,21 @@ class ResetSlider(QSlider):
         self.blockSignals(False)
 
 
-def toggle_button(text: str, kind: str = "tiny", tip: str = "", bus: str = "", role: str = "") -> QPushButton:
-    """Bouton à bascule (coloré quand il est actif : rouge pour Muet, ambre pour Solo, turquoise sinon).
-    Seul `clicked` signale un clic de l'utilisateur : `setChecked` venant du moteur n'émet rien,
-    donc aucune boucle."""
+def toggle_button(text: str, kind: str = "send", tip: str = "", bus: str = "", role: str = "") -> QPushButton:
+    """Bouton à bascule. Muet et Solo (`role`) sont ceux de la console (#muteButton, #soloButton) ; un
+    envoi (`kind="send"`) s'allume dans la couleur de son knob. Seul `clicked` signale un clic de
+    l'utilisateur : `setChecked` venant du moteur n'émet rien, donc aucune boucle."""
     button = QPushButton(text)
     button.setCheckable(True)
     button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-    button.setProperty("kind", kind)
-    if bus:
-        button.setProperty("bus", bus)
+    button.setCursor(Qt.CursorShape.PointingHandCursor)
     if role:
         button.setProperty("role", role)
+        button.setObjectName({"mute": "muteButton", "solo": "soloButton"}.get(role, ""))
+    elif kind:
+        button.setProperty("kind", kind)
+    if bus:
+        button.setProperty("bus", bus)
     if tip:
         button.setToolTip(tip)
     return button
@@ -166,8 +178,7 @@ def run_menu(parent: QWidget, items: list[pm.MenuItem], global_pos) -> str | Non
     items = pm.clean_menu(items)
     if not items:
         return None
-    menu = QMenu(parent)
-    menu.setStyleSheet(style.stylesheet())
+    menu = QMenu(parent)                           # habillé par la feuille de style de REKA
     for entry in items:
         if entry.kind == pm.SEPARATOR:
             menu.addSeparator()
@@ -189,7 +200,8 @@ def run_menu(parent: QWidget, items: list[pm.MenuItem], global_pos) -> str | Non
 class PatchbayWidget(QWidget):
     """Les câbles : un point par entrée à gauche (à la hauteur de sa ligne de mixage, posée juste à côté),
     un point par sortie à droite avec son nom. On tire d'un point d'entrée vers une sortie pour créer un
-    câble ; un clic sur un câble le coupe. Trait plein : bus A ; tirets : bus B ; pointillés : entrée
+    câble ; un clic sur un câble le coupe. Chaque sortie a la couleur de son knob d'envoi dans la console ;
+    trait plein : sortie physique (bus A) ; tirets : sortie virtuelle (bus B) ; pointillés ambre : entrée
     virtuelle vers un bus B (risque de boucle). Un câble d'une entrée muette est atténué.
 
     La largeur suit la place disponible (les câbles s'allongent avec la fenêtre) ; la hauteur est celle des
@@ -263,8 +275,10 @@ class PatchbayWidget(QWidget):
         if self._hover_port is not None:
             side, index = self._hover_port
             if side == "in":
-                return f"{self._name(index)}\nTire vers une sortie pour créer un câble"
-            return self._outputs[index].title if 0 <= index < len(self._outputs) else ""
+                return f"{self._name(index)}\nGlisse vers une sortie pour l'y envoyer"
+            if 0 <= index < len(self._outputs):
+                return f"{self._outputs[index].title}\nClic droit : couper tous ses câbles"
+            return ""
         if self._hover_cable is not None:
             strip, output = self._hover_cable
             if 0 <= output < len(self._outputs):
@@ -351,23 +365,23 @@ class PatchbayWidget(QWidget):
     # -------------------------------------------------------------- dessin
     def _draw_text(self, painter: QPainter, x: float, y: float, text: str, *, right: bool,
                    bold: bool = False, italic: bool = False, width: int = 240,
-                   color: str = style.TEXT, size: int = 12) -> None:
+                   color: str | None = None, size: int = 12) -> None:
         font = style.ui_font(size, bold, italic)
         painter.setFont(font)
         metrics = QFontMetrics(font)
         text = metrics.elidedText(text, Qt.TextElideMode.ElideRight, max(8, int(width)))
         left = x - metrics.horizontalAdvance(text) if right else x
         baseline = y + (metrics.ascent() - metrics.descent()) / 2.0
-        painter.setPen(QColor(color))
+        painter.setPen(QColor(color or style.TEXT))
         painter.drawText(QPointF(left, baseline), text)
 
     @staticmethod
-    def _cable_color(output: pm.Output, risky: bool) -> QColor:
-        return QColor(style.AMBER if risky else style.BLUE_SOFT if output.kind == "B" else style.TEAL)
+    def _cable_color(strip: int, output: pm.Output, risky: bool) -> QColor:
+        return QColor(style.WARN if risky else style.send_color(output.index, strip))
 
     def _cable_pen(self, strip: int, output: pm.Output, hovered: bool) -> QPen:
         risky = pm.is_loop_risk(self._virtual[strip] if strip < len(self._virtual) else False, output)
-        color = QColor(style.TEXT) if hovered else self._cable_color(output, risky)
+        color = QColor(style.TEXT) if hovered else self._cable_color(strip, output, risky)
         if strip in self._muted:
             color.setAlpha(70)
         pen = QPen(color, 4.0 if hovered else 3.0)
@@ -394,8 +408,8 @@ class PatchbayWidget(QWidget):
         radius = float(pm.PATCH_PORT_R)
         count = len(self._names)
 
-        self._draw_text(painter, geo.right_x + 16, (geo.head - geo.row_gap) / 2.0, "SORTIES", right=False,
-                        bold=True, color=style.DIM, size=10)       # à la hauteur du titre « ENTRÉES »
+        self._draw_text(painter, geo.right_x + 16, (geo.head - geo.row_gap) / 2.0, "Sorties", right=False,
+                        bold=True, color=style.DIM, size=11)       # à la hauteur du titre « Entrées »
 
         painter.setBrush(Qt.BrushStyle.NoBrush)
         per_output: dict[int, int] = {}
@@ -413,20 +427,20 @@ class PatchbayWidget(QWidget):
         for strip in range(count):
             x, y = geo.in_port(strip)
             hot = self._hover_port == ("in", strip) or self._drag == strip
-            painter.setPen(QPen(QColor(style.TEAL if hot else style.LINE_HI), 2))
-            painter.setBrush(QColor(style.TEAL if hot else style.SURFACE_2))
+            painter.setPen(QPen(QColor(style.ACCENT if hot else style.LINE), 2))
+            painter.setBrush(QColor(style.ACCENT if hot else style.BUTTON))
             painter.drawEllipse(QPointF(x, y), radius, radius)
 
         for index, output in enumerate(self._outputs):
             x, y = geo.out_port(index)
             hot = self._hover_port == ("out", index)
-            accent = QColor(style.BLUE_SOFT if output.kind == "B" else style.TEAL)
+            accent = QColor(style.send_color(output.index))
             pen = QPen(accent, 2)
             if output.kind == "B":
                 pen.setStyle(Qt.PenStyle.CustomDashLine)
                 pen.setDashPattern([1.5, 1.0])
             painter.setPen(pen)
-            painter.setBrush(accent if hot else QColor(style.SURFACE_2))
+            painter.setBrush(accent if hot else QColor(style.BUTTON))
             painter.drawEllipse(QPointF(x, y), radius, radius)
             name, detail = self._output_caption(output, per_output.get(index, 0))
             room = int(geo.width - (x + 16) - 6)
@@ -434,7 +448,7 @@ class PatchbayWidget(QWidget):
             self._draw_text(painter, x + 16, y + 8, detail, right=False, width=room, color=style.DIM, size=11)
 
         if self._drag is not None and self._cursor is not None:
-            pen = QPen(QColor(style.TEAL), 2)
+            pen = QPen(QColor(style.ACCENT), 2)
             pen.setStyle(Qt.PenStyle.DashLine)
             painter.setPen(pen)
             start = geo.in_port(self._drag)

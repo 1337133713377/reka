@@ -326,11 +326,9 @@ class MainWindow(QMainWindow):
         reaper.device_changed.connect(self._on_device)
         reaper.project_changed.connect(self._on_project)
         reaper.command_failed.connect(self.toast.show_message)
-        measurable = load is not None and load.can_measure and reaper.manages_fx
+        reaper.spectrum_changed.connect(self._on_spectrum)
         for strip in self.strips:
-            strip.configure_effects(reaper.add_label, reaper.strip_hint(strip.index),
-                                    reaper.manages_fx, *self._chain_tooltips())
-            strip.set_fx_abilities(bool(getattr(reaper, "can_move_fx", False)), measurable)
+            self._configure_fx(strip.index, strip)
         if load is not None:
             load.changed.connect(self._on_load)
 
@@ -433,22 +431,48 @@ class MainWindow(QMainWindow):
                     "sur l'insert de la strip)")
         return ("Effets actifs — clic pour tout bypasser", "Effets en bypass — clic pour les réactiver")
 
+    def _fx_sections(self) -> list:
+        """(index de la strip, zone d'effets) à tenir à jour : chaque strip de la console et, s'il est
+        construit, les VST des lignes de l'écran Pulse (mêmes méthodes : set_track, set_latency…)."""
+        sections = [(strip.index, strip) for strip in self.strips]
+        if self.pulse is not None:
+            sections += self.pulse.fx_sections()
+        return sections
+
+    def _configure_fx(self, index: int, section) -> None:
+        """Textes et capacités de la zone d'effets selon le moteur (ajout, déplacement, mesure)."""
+        reaper, load = self._reaper, self._load
+        section.configure_effects(reaper.add_label, reaper.strip_hint(index), reaper.manages_fx,
+                                  *self._chain_tooltips())
+        measurable = load is not None and load.can_measure and reaper.manages_fx
+        section.set_fx_abilities(bool(getattr(reaper, "can_move_fx", False)), measurable)
+
+    def _sync_fx(self, index: int, section) -> None:
+        """Plugins, moteur joignable et latence d'une zone d'effets, d'après la piste de la strip."""
+        host, tracks = self._reaper, self._tracks
+        create = (host.kind != HOST_REAPER
+                  or bool(self._cfg.get("reaper", {}).get("manage_routing", True)))
+        track = tracks[index] if index < len(tracks) else None
+        section.set_track(track)
+        section.set_fx_hint(host.strip_hint(index))
+        section.set_reaper_available(self._reaper_ok and host.kind != HOST_NONE, track is not None or create)
+        section.set_latency(host.strip_latency_ms(index),
+                            [host.fx_latency_ms(index, i) for i in range(len(track.fx) if track is not None else 0)])
+
+    def setup_fx_sections(self, sections: list) -> None:
+        """Zones d'effets créées après coup (lignes de l'écran Pulse) : mêmes textes, plugins et charge
+        que les strips de la console."""
+        for index, section in sections:
+            self._configure_fx(index, section)
+            self._sync_fx(index, section)
+        self._show_fx_costs(sections)
+
     def _on_tracks(self, tracks: list) -> None:
         """tracks : la piste (REAPER) ou la chaîne d'effets (autres moteurs) de
         chaque strip ; None si aucune piste du projet n'écoute ses canaux."""
         self._tracks = list(tracks)
-        host = self._reaper
-        create = (host.kind != HOST_REAPER
-                  or bool(self._cfg.get("reaper", {}).get("manage_routing", True)))
-        for strip in self.strips:
-            track = tracks[strip.index] if strip.index < len(tracks) else None
-            strip.set_track(track)
-            strip.set_fx_hint(host.strip_hint(strip.index))
-            strip.set_reaper_available(self._reaper_ok and host.kind != HOST_NONE,
-                                       track is not None or create)
-            strip.set_latency(host.strip_latency_ms(strip.index),
-                              [host.fx_latency_ms(strip.index, i)
-                               for i in range(len(track.fx) if track is not None else 0)])
+        for index, section in self._fx_sections():
+            self._sync_fx(index, section)
         self._show_fx_costs()
         self.update_inserts()
         self._pulse_call("on_tracks", self._tracks)
@@ -851,11 +875,11 @@ class MainWindow(QMainWindow):
             self._load.stop()
             self.master.set_load(None)
 
-    def _show_fx_costs(self) -> None:
+    def _show_fx_costs(self, sections: list | None = None) -> None:
         cores = os.cpu_count() or 1
-        for strip in self.strips:
-            strip.set_fx_costs([format_cost(self._fx_costs[name], cores) if name in self._fx_costs
-                                else "" for name in strip.fx_names()])
+        for _index, section in self._fx_sections() if sections is None else sections:
+            section.set_fx_costs([format_cost(self._fx_costs[name], cores) if name in self._fx_costs
+                                  else "" for name in section.fx_names()])
 
     def measure_effect(self, index: int, fx_index: int) -> None:
         """Charge CPU d'un plugin, par différence : le moteur est mesuré avec le
@@ -1023,15 +1047,16 @@ class MainWindow(QMainWindow):
             changed = True
         self.background.set_image(background_image_path(self._cfg),
                                   float(ui_cfg.get("background_darkness", DEFAULT_DARKNESS)))
-        self._pulse_call("apply_appearance")      # Pulse peint son propre fond
         app = QApplication.instance()
         if app is not None:
             styles.refresh(app, float(ui_cfg.get("panel_opacity", DEFAULT_PANEL_OPACITY)))
         self.apply_layout()
+        self._update_spectrum()
         for strip in self.strips:             # couleurs par élément (feuilles de style)
             strip.apply_colors()
         self.master.apply_colors()
         self.master.apply_interface()
+        self._pulse_call("apply_appearance")      # l'écran Pulse prend le même thème, les mêmes couleurs
         self._update_media()
         self._update_load()
         if changed:
@@ -1041,10 +1066,33 @@ class MainWindow(QMainWindow):
                 widget.update()
             self.update()
 
+    def spectrum_wanted(self) -> bool:
+        """Analyseur de spectre demandé (réglages → Interface) et possible avec ce moteur."""
+        return bool(self._cfg.get("ui", {}).get("spectrum", False)) and self._reaper.has_spectrum
+
+    def _update_spectrum(self) -> None:
+        """Le moteur n'analyse le son que si les spectres sont visibles (fenêtre affichée)."""
+        self._reaper.set_spectrum(self.spectrum_wanted() and self.isVisible()
+                                  and not self.isMinimized())
+
+    def _on_spectrum(self, bands: list) -> None:
+        """Bandes de chaque strip : vers l'écran affiché (console ou lignes de Pulse)."""
+        if self._view == interfaces.PULSE:
+            self._pulse_call("on_spectrum", bands)
+            return
+        for strip, strip_bands in zip(self.strips, bands):
+            if strip.spectrum_shown():
+                strip.spectrum.set_bands(strip_bands)
+
     def apply_layout(self) -> None:
-        """Orientation des strips et densité (réglages → Interface)."""
+        """Orientation des strips, densité et analyseur de spectre (réglages → Interface)."""
         orientation, density = styles.ORIENTATION, styles.DENSITY
+        spectrum = self.spectrum_wanted()
         changed = (orientation, density) != (self._orientation, self._density)
+        spectrum_changed = any(strip.spectrum_shown() != spectrum for strip in self.strips)
+        for strip in self.strips:
+            strip.show_spectrum(spectrum)
+        self._pulse_call("show_spectrum", spectrum)
         horizontal = orientation == interfaces.HORIZONTAL
         self.strip_box.setDirection(QBoxLayout.Direction.TopToBottom if horizontal
                                     else QBoxLayout.Direction.LeftToRight)
@@ -1064,6 +1112,9 @@ class MainWindow(QMainWindow):
             layout.activate()
             self._apply_minimum_size()
             self.reset_window_size()
+        elif spectrum_changed and not first:
+            layout.activate()            # analyseur ajouté : la fenêtre s'élargit si besoin
+            self._apply_minimum_size()
 
     # ------------------------------------------------------ écran principal
     def view(self) -> str:
@@ -1071,8 +1122,8 @@ class MainWindow(QMainWindow):
         return self._view
 
     def set_view(self, view: str) -> None:
-        """Change d'écran (⚙ → Interface, bouton « Écran Pulse » du Master, Paramètres
-        de Pulse) et le retient."""
+        """Change d'écran (⚙ → Interface, bouton « Écran Pulse » du Master, Réglages ou
+        bouton « Console REKA » de Pulse) et le retient."""
         view = interfaces.choice(view, interfaces.VIEWS, interfaces.DEFAULT_VIEW)
         self._cfg.setdefault("ui", {})["view"] = view
         if view != self._view:
@@ -1126,6 +1177,8 @@ class MainWindow(QMainWindow):
         if self._view == interfaces.PULSE:
             area = self._screen_area()
             width, height = PULSE_MIN_SIZE
+            if self.pulse is not None:
+                width += self.pulse.extra_width()     # spectre dans chaque ligne
             if area is not None:
                 width = min(width, area.width())
                 height = min(height, area.height() - TITLE_BAR_ALLOWANCE)
@@ -1244,7 +1297,17 @@ class MainWindow(QMainWindow):
         if (event.type() == QEvent.Type.WindowStateChange and self.isMinimized()
                 and self._to_tray()):
             QTimer.singleShot(0, self.minimize)
+        if event.type() == QEvent.Type.WindowStateChange:
+            self._update_spectrum()
         super().changeEvent(event)
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        self._update_spectrum()
+
+    def hideEvent(self, event) -> None:  # noqa: N802
+        super().hideEvent(event)
+        self._update_spectrum()
 
     def restart_app(self) -> None:
         """Relance REKA (changement d'édition de Voicemeeter) : la nouvelle

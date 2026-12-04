@@ -239,6 +239,25 @@ petit cube rouge.
 
 Le mode choisi est retenu pour chaque strip. Double-clic = retour au neutre.
 
+## Analyseur de spectre
+
+⚙ → **Interface** → *Spectre* : sous chaque Intellipan (ou à côté du fader quand les strips
+sont en lignes), le son de la strip après ses effets, des graves (à gauche) aux aigus, en
+barres qui retombent doucement avec un chapeau sur les crêtes (FFT de 2048 points, 24 bandes
+de 30 Hz à 16 kHz). Il ne change rien au son et ne travaille que quand la fenêtre est
+affichée. Sur l'écran Pulse, il prend place dans chaque ligne, entre les VST et le volume
+(même réglage, aussi dans **Réglages** → *Affichage* de Pulse). Il marche avec deux moteurs
+d'effets :
+
+- **REKA (intégré)** : le moteur calcule lui-même le spectre de chaque strip.
+- **REAPER** : REKA installe l'effet JSFX « REKA Spectrum » (`Effects/REKA` de REAPER) et le
+  place **en dernier** sur la piste de chaque strip, après tous ses effets. Il laisse passer le
+  son tel quel, sans latence, et n'apparaît pas dans la liste des effets de REKA. Il est retiré
+  quand l'analyseur s'éteint et avant l'enregistrement du projet à la fermeture. Si la chaîne
+  d'une strip est en bypass (badge FX), sa strip n'est plus analysée.
+
+Avec FL Studio, Equalizer APO ou sans moteur d'effets, la case est grisée.
+
 ## Volume par application
 
 Sur les strips virtuelles (Appels, Bureau, Autres 2 — les entrées « Voicemeeter Input »,
@@ -283,27 +302,38 @@ en cours dans le Master*.
 Au premier lancement (après le choix des moteurs), REKA demande l'écran principal :
 
 - **Console REKA** : les strips côte à côte et le Master, avec les styles et les thèmes.
-- **Écran Pulse** (repris de VoiceConnector) : tout sur une page, avec un accent violet.
-  - **Patchbay** : les entrées à gauche (volume, M, S), les sorties à droite (Monitor, Mic
-    Out, Discord, Obs), reliées par des câbles. Tirer un câble envoie l'entrée, cliquer
-    dessus le coupe ; trait plein = bus A, tirets = bus B, pointillés orange = entrée
-    virtuelle vers un bus B (risque de boucle).
-  - **Effets par entrée** et **journal des actions** à droite.
-  - Barre **Entrée sélectionnée** en bas : pan et envois.
+- **Écran Pulse** (repris de VoiceConnector) : tout sur une page, dans le style de REKA
+  (thème, couleurs personnalisées, police, arrondis et fond d'écran de la console).
+  - **Une ligne par entrée**, comme le style Cantabile : nom, Muet et Solo, ses VST (les pills
+    de la console : clic = fenêtre, clic droit = bypass / supprimer / mesurer, glisser =
+    déplacer ou copier, « + » = ajouter, badge FX = toute la chaîne), puis le fader et le
+    VU-mètre stéréo couchés. La ligne du casque montre l'égaliseur animé (il suit le réglage
+    des animations). Avec l'**analyseur de spectre** (voir plus haut), chaque ligne montre
+    aussi le spectre de l'entrée, entre ses VST et son volume.
+  - **Routing** : les entrées à gauche, les sorties à droite (Monitor, Mic Out, Discord, Obs),
+    reliées par des câbles. Tirer un câble envoie l'entrée, cliquer
+    dessus le coupe ; trait plein = bus A, tirets = bus B, pointillés ambre = entrée
+    virtuelle vers un bus B (risque de boucle). Chaque câble a la couleur du knob d'envoi
+    de la console (⚙ → Couleurs, par canal ou pour toute la console) ; le fader, le VU, le
+    Muet, le nom et le fond de chaque entrée aussi.
+  - À droite : **Entrée sélectionnée** (envois et position de la ligne cliquée) et
+    **journal des actions** (au lancement, le logo REKA s'y dessine en ASCII : reflet, onde qui
+    défile, devise ; l'image finale seulement si les animations sont coupées). L'onglet **Effets** liste toutes les chaînes, avec un filtre.
   - En haut : **Presets** (enregistrer / rappeler l'état de la console), **Redémarrer**
-    (le moteur audio de Voicemeeter) et **Mute tout**.
-  - **Paramètres** : une page avec recherche (moteurs, noms des entrées, accent, fond d'écran,
-    opacité, zone de notification…).
+    (le moteur audio de Voicemeeter), **Tout couper** et **Console REKA**.
+  - **Réglages** : une page avec recherche (moteurs, noms des entrées, thème et couleurs,
+    fond d'écran, opacité, zone de notification…). *Thème et couleurs* ouvre les onglets
+    Apparence et Couleurs de la console : un seul réglage pour les deux écrans.
 
 On change d'écran à chaud dans les réglages : ⚙ → **Interface** → *Écran principal* sur la
-console, **Paramètres** → *Écran principal* sur Pulse. La pill **Écran Pulse** du Master y
+console, **Réglages** → *Écran principal* sur Pulse. La pill **Écran Pulse** du Master y
 mène aussi en un clic. L'écran choisi est mémorisé (`ui.view` dans `config.json`).
 *Me demander à chaque démarrage* (dans la question ou dans ces deux réglages) repose la
 question à chaque lancement. `REKA.exe --view pulse` ou `--view console` saute la
 question.
 
 La console reste chargée derrière l'écran Pulse : les deux suivent le même Voicemeeter, en
-direct. Le solo (S) de Pulse coupe les autres entrées et rétablit leur état d'avant en
+direct. Le Solo de Pulse coupe les autres entrées et rétablit leur état d'avant en
 sortant. Pas de compresseur ni de gate dans REKA : Pulse ne les affiche pas.
 
 ## Personnaliser l'interface
@@ -371,6 +401,9 @@ Les canaux sont ceux de l'insert Voicemeeter (entrée de la piste REAPER). Modif
   directement l'API de REAPER (ajout d'un plugin par son nom, suppression, bypass,
   ouverture des interfaces, ouverture de projet, sauvegarde). L'OSC natif de REAPER ne
   sait pas faire tout ça et demanderait un réglage manuel.
+- Analyseur de spectre avec REAPER : l'effet `assets/reka_spectrum.jsfx` est copié dans
+  `Effects\REKA` de REAPER ; le pont l'ajoute en dernier sur les pistes des strips et écrit
+  les bandes dans `spectrum.txt` (~15 fois par seconde), via la mémoire partagée de REAPER.
 - Le pont est chargé par un bloc ajouté en tête de `Scripts\__startup.lua` de REAPER. Ce
   bloc ne fait rien quand tu lances REAPER toi-même : il ne s'active que si REAPER est
   lancé par REKA.
@@ -470,7 +503,7 @@ reaper_mixer/
 │   ├── vst_scanner.py      liste des plugins (REAPER, cache, dossiers VST3)
 │   ├── engine_load.py      charge CPU / GPU / mémoire du moteur d'effets
 │   ├── media.py            musique en cours (contrôles média de Windows, WinRT)
-│   ├── pulse_model.py      écran Pulse : onglets, presets, journal, accents, géométrie des câbles
+│   ├── pulse_model.py      écran Pulse : onglets, presets, journal, géométrie des câbles
 │   ├── wallpaper.py        fond d'écran de Pulse (copie dans %APPDATA%\REKA)
 │   └── demo.py             moteurs simulés (--demo, --selftest)
 ├── ui/                     fenêtre, strips, master, knob/fader/VU dessinés, dialogues ;

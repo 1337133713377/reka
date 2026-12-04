@@ -1,11 +1,11 @@
 """
-Onglet PARAMÈTRES de l'écran principal : les réglages de l'application, tous sur une seule page.
+Onglet Réglages de l'écran Pulse : les réglages de l'application, tous sur une seule page.
 
 À gauche, une barre de catégories (clic : la page défile jusqu'à la catégorie) ; en haut, une recherche qui
 filtre les réglages en direct (sans tenir compte des accents ni de la casse) ; à droite, les cartes :
 - GÉNÉRAL : écran principal (Pulse ou console REKA), fenêtre (zone de notification, taille, musique en
   cours), mises à jour, version ;
-- APPARENCE : couleur d'accent, colonne latérale du patchbay, fond d'écran, lisibilité ;
+- APPARENCE : thème et couleurs (ceux de la console REKA), colonne latérale, fond d'écran, lisibilité ;
 - AUDIO : moteur, tampon (latence), options des moteurs, projet d'effets, périphériques ;
 - ENTRÉES : le nom de chaque entrée (repris partout : patchbay, REAPER, Voicemeeter) ;
 - AVANCÉ : réglages détaillés, dossier de données.
@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFileDialog, 
 from core import config, wallpaper
 from core import pulse_model as pm
 from ui import pulse_pages as pages
-from ui import interfaces
+from ui import interfaces, styles
 from ui.settings_dialog import SettingsDialog
 
 # Onglets de la fenêtre des réglages de REKA (par leur titre)
@@ -41,7 +41,6 @@ SECTIONS: tuple[tuple[str, str], ...] = (
 SIDEBAR_WIDTH = 210
 PREVIEW_SIZE = (208, 117)      # aperçu du fond d'écran (16/9)
 NAME_MAX = 30                  # comme `MainWindow.rename_strip`
-SWATCH_SIZE = 34
 
 
 def _hint(text: str) -> QLabel:
@@ -68,17 +67,20 @@ def _row(title: str, hint: str, control: QWidget) -> QWidget:
 
 def _button(text: str, handler, tip: str = "") -> QPushButton:
     button = QPushButton(text)
+    button.setCursor(Qt.CursorShape.PointingHandCursor)
     button.clicked.connect(lambda _checked=False: handler())
     if tip:
         button.setToolTip(tip)
     return button
 
 
-def _swatch_style(accent: pm.Accent) -> str:
-    return (f"QPushButton {{ border-radius: {SWATCH_SIZE // 2}px; border: 2px solid transparent; "
-            f"background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {accent.blue}, stop:1 {accent.teal}); }} "
-            f"QPushButton:hover {{ border-color: {accent.soft}; }} "
-            f"QPushButton:checked {{ border-color: #ffffff; }}")
+def theme_text(ui_cfg: dict) -> str:
+    """Le thème de la console en cours, tel que ⚙ → Apparence le nomme."""
+    preset = styles.current_preset(ui_cfg)
+    if preset is not None:
+        return styles.PRESETS[preset].name
+    name = styles.theme_name(ui_cfg.get("theme", styles.DEFAULT_THEME))
+    return f"{name} (couleurs retouchées)" if ui_cfg.get("colors") else name
 
 
 class SettingsPage(pages.Page):
@@ -104,7 +106,7 @@ class SettingsPage(pages.Page):
         root.setContentsMargins(pages.PAGE_MARGIN, pages.PAGE_MARGIN, pages.PAGE_MARGIN, pages.PAGE_MARGIN)
         root.setSpacing(pages.GAP)
 
-        side, side_box = pages.make_card("PARAMÈTRES")
+        side, side_box = pages.make_card("Réglages")
         side.setFixedWidth(SIDEBAR_WIDTH)
         side_box.setSpacing(4)
         self.search = QLineEdit()
@@ -246,7 +248,7 @@ class SettingsPage(pages.Page):
             self._ctl.switch_view(view)
 
     def _build_app(self, section: str) -> None:
-        card, box = self._card(section, "ÉCRAN PRINCIPAL")
+        card, box = self._card(section, "Écran principal")
         self.view_choice = QComboBox()
         for key in (interfaces.PULSE, interfaces.CONSOLE):
             self.view_choice.addItem(interfaces.VIEWS[key], key)
@@ -264,7 +266,7 @@ class SettingsPage(pages.Page):
                   f"Choisir entre Pulse et la console {config.APP_NAME} à chaque lancement.",
                   self.ask_view_check, "démarrage lancement choix vue")
 
-        card, box = self._card(section, "FENÊTRE")
+        card, box = self._card(section, "Fenêtre")
         self.tray_check = QCheckBox("Activé")
         self.tray_check.setChecked(bool(self._ctl.get_option("ui", "minimize_to_tray", False)))
         self.tray_check.toggled.connect(lambda on: self._ctl.set_option("ui", "minimize_to_tray", bool(on)))
@@ -278,22 +280,22 @@ class SettingsPage(pages.Page):
                   "Titre et pochette du morceau joué, sur la sortie casque.", self.media_check,
                   "media lecture spotify")
         self._row(section, card, box, "Taille de la fenêtre", "Revient à la taille et à la position d'origine.",
-                  _button("TAILLE COMPACTE", self._ctl.reset_window), "reset position compacte")
+                  _button("Taille compacte", self._ctl.reset_window), "reset position compacte")
 
-        card, box = self._card(section, "MISES À JOUR")
+        card, box = self._card(section, "Mises à jour")
         self.update_check = QCheckBox("Activé")
         self.update_check.setChecked(bool(self._ctl.get_option("update", "check_on_start", True)))
         self.update_check.toggled.connect(lambda on: self._ctl.set_option("update", "check_on_start", bool(on)))
         self._row(section, card, box, "Vérifier au démarrage", "Cherche une nouvelle version à chaque lancement.",
                   self.update_check, "version")
-        self.update_button = _button("RECHERCHER", self._ctl.check_updates)
+        self.update_button = _button("Rechercher", self._ctl.check_updates)
         self.update_button.setEnabled(self._ctl.updates_available())
         self._row(section, card, box, "Rechercher maintenant",
                   "" if self.update_button.isEnabled()
                   else "Indisponible dans cette version (développement ou démonstration).",
                   self.update_button, "version")
 
-        card, box = self._card(section, "À PROPOS")
+        card, box = self._card(section, "À propos")
         self._add(section, card, box, pages.make_label(f"{config.APP_NAME} {config.APP_VERSION}", kind="heading"),
                   "version")
         self._add(section, card, box,
@@ -302,46 +304,47 @@ class SettingsPage(pages.Page):
 
     # ------------------------------------------------------------- APPARENCE
     def _build_look(self, section: str) -> None:
-        card, box = self._card(section, "COULEUR D'ACCENT")
-        holder = QWidget()
-        line = QHBoxLayout(holder)
-        line.setContentsMargins(0, 0, 0, 0)
-        line.setSpacing(10)
-        self.accent_buttons: dict[str, QPushButton] = {}
-        group = QButtonGroup(self)
-        group.setExclusive(True)
-        for accent in pm.ACCENTS:
-            swatch = QPushButton()
-            swatch.setCheckable(True)
-            swatch.setFixedSize(SWATCH_SIZE, SWATCH_SIZE)
-            swatch.setCursor(Qt.CursorShape.PointingHandCursor)
-            swatch.setToolTip(accent.name)
-            swatch.setStyleSheet(_swatch_style(accent))
-            swatch.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            swatch.clicked.connect(lambda _checked=False, key=accent.key: self._on_accent(key))
-            group.addButton(swatch)
-            self.accent_buttons[accent.key] = swatch
-            line.addWidget(swatch)
-        line.addStretch(1)
-        self._row(section, card, box, "Couleur des onglets, des boutons et des câbles",
-                  "S'applique tout de suite à tout l'écran.", holder, "accent thème couleur " +
-                  " ".join(accent.name for accent in pm.ACCENTS))
-        self.refresh_accent()
+        card, box = self._card(section, "Thème et couleurs")
+        self.theme_button = _button("Changer…", lambda: self._ctl.open_advanced(SETTINGS_TAB_APPEARANCE),
+                                    "Les thèmes de la console (43 thèmes prédéfinis, ou ta couleur)")
+        self._row(section, card, box, "Thème",
+                  f"Le même que la console {config.APP_NAME} : changer de thème recolore les deux écrans.",
+                  self.theme_button, "thème couleur accent apparence sombre clair dracula nord")
+        self.theme_label = pages.make_label("", kind="value")
+        self._add(section, card, box, self.theme_label, "thème en cours")
+        self._row(section, card, box, "Couleurs par élément",
+                  "Knobs d'envoi (la couleur des câbles et des boutons Monitor, Mic Out…), fader, VU-mètres, "
+                  "Muet, nom et fond de chaque canal : les mêmes que dans la console.",
+                  _button("Personnaliser…", lambda: self._ctl.open_advanced(SETTINGS_TAB_COLORS),
+                          "Couleur de chaque élément, pour toute la console ou un seul canal"),
+                  "couleurs élément câbles knob fader vu muet canal personnaliser")
+        self.refresh_theme()
 
-        card, box = self._card(section, "AFFICHAGE")
+        card, box = self._card(section, "Affichage")
         self.effects_check = QCheckBox("Affiché")
         self.effects_check.setChecked(self._ctl.layout_flag("show_effects"))
         self.effects_check.toggled.connect(lambda on: self._ctl.set_layout_flag("show_effects", bool(on)))
-        self._row(section, card, box, "Effets à droite du patchbay",
-                  "La chaîne d'effets de chaque entrée, à côté des câbles.", self.effects_check,
-                  "colonne latérale plugins")
+        self._row(section, card, box, "VST dans chaque entrée",
+                  "Les plugins de chaque entrée, à côté de son volume (comme le style Cantabile de la console).",
+                  self.effects_check, "effets plugins vst ligne colonne")
+        self.spectrum_check = QCheckBox("Affiché")
+        self.spectrum_check.setChecked(self._ctl.spectrum_enabled())
+        self.spectrum_check.setEnabled(self._ctl.has_spectrum())
+        self.spectrum_check.toggled.connect(lambda on: self._ctl.set_ui_option("spectrum", bool(on)))
+        self._row(section, card, box, "Spectre de chaque entrée",
+                  "Le son de l'entrée après ses VST, des graves aux aigus, à côté de son volume. Le même "
+                  "réglage que dans la console (avec REAPER, via l'effet « REKA Spectrum » que REKA installe)."
+                  if self._ctl.has_spectrum() else
+                  "Il lit le son dans REAPER ou dans le moteur d'effets REKA : choisis l'un d'eux "
+                  "(Réglages avancés → Général → Effets) pour l'activer.",
+                  self.spectrum_check, "spectre analyseur fréquences graves aigus visualiseur fft")
         self.log_check = QCheckBox("Affiché")
         self.log_check.setChecked(self._ctl.layout_flag("show_log"))
         self.log_check.toggled.connect(lambda on: self._ctl.set_layout_flag("show_log", bool(on)))
-        self._row(section, card, box, "Journal sous les effets", "Les dernières actions, utile pour comprendre "
+        self._row(section, card, box, "Journal à droite", "Les dernières actions, utile pour comprendre "
                   "ce qui a changé.", self.log_check, "historique colonne latérale")
 
-        card, box = self._card(section, "FOND D'ÉCRAN")
+        card, box = self._card(section, "Fond d'écran")
         holder = QWidget()
         row = QHBoxLayout(holder)
         row.setContentsMargins(0, 0, 0, 0)
@@ -359,9 +362,9 @@ class SettingsPage(pages.Page):
         text.addStretch(1)
         buttons = QHBoxLayout()
         buttons.setSpacing(8)
-        self.wallpaper_choose = _button("CHOISIR UNE IMAGE…", self._choose_wallpaper,
+        self.wallpaper_choose = _button("Choisir une image…", self._choose_wallpaper,
                                         f"PNG, JPG, BMP ou WebP : elle est copiée dans le dossier de {config.APP_NAME}")
-        self.wallpaper_clear = _button("RETIRER", self._ctl.clear_wallpaper, "Revient au fond d'origine")
+        self.wallpaper_clear = _button("Retirer", self._ctl.clear_wallpaper, "Revient au fond du thème")
         buttons.addWidget(self.wallpaper_choose)
         buttons.addWidget(self.wallpaper_clear)
         buttons.addStretch(1)
@@ -369,7 +372,7 @@ class SettingsPage(pages.Page):
         row.addLayout(text, 1)
         self._add(section, card, box, holder, "fond d'écran image arrière-plan wallpaper photo")
 
-        card, box = self._card(section, "LISIBILITÉ")
+        card, box = self._card(section, "Lisibilité")
         self.darkness_slider, self.darkness_value, line = self._slider_row(
             "Assombrir l'image", "Plus c'est sombre, plus le texte se lit facilement.",
             "background_darkness", 0, round(wallpaper.MAX_DARKNESS * 100))
@@ -379,19 +382,12 @@ class SettingsPage(pages.Page):
             "panel_opacity", round(wallpaper.MIN_PANEL_OPACITY * 100), 100)
         self._add(section, card, box, line, "transparence verre cartes")
         self._add(section, card, box,
-                  _hint("Les réglages de couleurs et de polices sont dans Avancé › Apparence."), "police")
+                  _hint(f"Image et opacité sont partagées avec la console {config.APP_NAME}. "
+                        "Police et style des widgets : Avancé › Apparence."), "police")
         self.refresh_appearance()
 
-    def _on_accent(self, key: str) -> None:
-        self._ctl.set_accent(key)
-        self.refresh_accent()
-
-    def refresh_accent(self) -> None:
-        current = self._ctl.accent_key()
-        for key, swatch in self.accent_buttons.items():
-            swatch.blockSignals(True)
-            swatch.setChecked(key == current)
-            swatch.blockSignals(False)
+    def refresh_theme(self) -> None:
+        self.theme_label.setText(f"Thème en cours : {theme_text(self._ctl.ui_config())}")
 
     def _slider_row(self, title: str, hint: str, key: str, low: int, high: int):
         slider = QSlider(Qt.Orientation.Horizontal)
@@ -442,9 +438,9 @@ class SettingsPage(pages.Page):
             self.wallpaper_status.setText("Image personnalisée. Elle est cadrée pour remplir la fenêtre.")
         else:
             self.wallpaper_preview.setPixmap(QPixmap())
-            self.wallpaper_preview.setText("Fond d'origine")
-            self.wallpaper_status.setText("Aucune image : fond bleu nuit de l'écran Pulse. "
-                                          "Choisis une photo ou une illustration pour personnaliser l'écran.")
+            self.wallpaper_preview.setText("Fond du thème")
+            self.wallpaper_status.setText(f"Aucune image : le fond du thème de {config.APP_NAME}. "
+                                          "Choisis une photo ou une illustration pour personnaliser les deux écrans.")
 
     @staticmethod
     def _thumbnail(pixmap: QPixmap) -> QPixmap:
@@ -466,29 +462,29 @@ class SettingsPage(pages.Page):
 
     # ---------------------------------------------------------------- AUDIO
     def _build_audio(self, section: str) -> None:
-        card, box = self._card(section, "MOTEUR AUDIO")
+        card, box = self._card(section, "Moteur audio")
         self.engine_label = pages.make_label("…", kind="heading")
         self._add(section, card, box, self.engine_label, "moteur voicemeeter état")
         self.engine_status = _hint("")
         self._add(section, card, box, self.engine_status, "moteur voicemeeter état connexion")
-        self.restart_button = _button("REDÉMARRER", self._ctl.restart_engine)
+        self.restart_button = _button("Redémarrer", self._ctl.restart_engine)
         self.restart_row = _row("Redémarrer le moteur", "À essayer en cas de craquements ou de coupures.",
                                 self.restart_button)
         self._add(section, card, box, self.restart_row, "redémarrer relancer craquements coupures")
         self._row(section, card, box, "Moteurs",
                   "Édition de Voicemeeter (Potato, Banana) et moteur d'effets (REAPER, intégré, FL Studio…).",
-                  _button("OUVRIR…", lambda: self._ctl.open_advanced(SETTINGS_TAB_GENERAL)),
+                  _button("Ouvrir…", lambda: self._ctl.open_advanced(SETTINGS_TAB_GENERAL)),
                   "voicemeeter potato banana reaper fl studio apo effets")
         self._row(section, card, box, "Périphériques", "Entrées et sorties physiques utilisées par la console.",
-                  _button("OUVRIR…", lambda: self._ctl.open_advanced(SETTINGS_TAB_AUDIO)),
+                  _button("Ouvrir…", lambda: self._ctl.open_advanced(SETTINGS_TAB_AUDIO)),
                   "micro casque carte son wdm asio")
 
-        card, box = self._card(section, "LATENCE")
+        card, box = self._card(section, "Latence")
         self.buffer_choice = QComboBox()
         for samples, label in SettingsDialog.BUFFER_CHOICES:
             self.buffer_choice.addItem(label, samples)
         self.buffer_choice.setMinimumWidth(260)
-        self.buffer_apply = _button("APPLIQUER", self._apply_buffer, "Voicemeeter redémarre son moteur audio")
+        self.buffer_apply = _button("Appliquer", self._apply_buffer, "Voicemeeter redémarre son moteur audio")
         holder = QWidget()
         line = QHBoxLayout(holder)
         line.setContentsMargins(0, 0, 0, 0)
@@ -501,7 +497,7 @@ class SettingsPage(pages.Page):
                   "buffer latence échantillons retard")
         self.refresh_buffer()
 
-        card, box = self._card(section, "OPTIONS DES MOTEURS")
+        card, box = self._card(section, "Options des moteurs")
         self.insert_check = self._option_check("voicemeeter", "manage_insert", True)
         self._row(section, card, box, "Insert automatique",
                   "Fait passer les entrées par leurs effets (insert Voicemeeter).", self.insert_check, "reaper fx")
@@ -515,9 +511,9 @@ class SettingsPage(pages.Page):
             lambda on: self._ctl.set_option("voicemeeter", "terminate_on_exit", bool(on)))
         self._row(section, card, box, "Fermer Voicemeeter en quittant", "", self.close_check, "quitter arrêt")
 
-        self.fx_card, fx_box = self._card(section, "EFFETS")
+        self.fx_card, fx_box = self._card(section, "Effets")
         self.project_label = _hint("")
-        self.project_button = _button("CHANGER DE PROJET…", self._ctl.project_clicked)
+        self.project_button = _button("Changer de projet…", self._ctl.project_clicked)
         self._row(section, self.fx_card, fx_box, "Projet d'effets", "", self.project_button, "reaper rpp fichier")
         self._add(section, self.fx_card, fx_box, self.project_label, "projet")
 
@@ -544,7 +540,7 @@ class SettingsPage(pages.Page):
 
     # --------------------------------------------------------------- ENTRÉES
     def _build_inputs(self, section: str) -> None:
-        card, box = self._card(section, "NOMS DES ENTRÉES")
+        card, box = self._card(section, "Noms des entrées")
         self._add(section, card, box,
                   _hint("Le nom est repris partout : patchbay, REAPER et Voicemeeter. "
                         "Entrée ou clic ailleurs pour valider."), "nom renommer entrée")
@@ -576,7 +572,7 @@ class SettingsPage(pages.Page):
 
     def showEvent(self, event) -> None:  # noqa: N802
         self.refresh_appearance()        # le fond a pu changer dans la fenêtre des réglages complets
-        self.refresh_accent()
+        self.refresh_theme()
         self.refresh_buffer()
         super().showEvent(event)
         if self._pending is not None:
@@ -584,7 +580,7 @@ class SettingsPage(pages.Page):
 
     # ----------------------------------------------------------------- AVANCÉ
     def _build_advanced(self, section: str) -> None:
-        card, box = self._card(section, "RÉGLAGES DÉTAILLÉS")
+        card, box = self._card(section, "Réglages détaillés")
         self._add(section, card, box,
                   _hint(f"Tout le reste se règle dans la fenêtre des réglages complets de {config.APP_NAME} : "
                         "écoute au casque, Discord, couleurs détaillées, polices, canaux."), "avancé détaillés")
@@ -592,17 +588,17 @@ class SettingsPage(pages.Page):
         row = QHBoxLayout(holder)
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(8)
-        for title, tab in (("INTERFACE", SETTINGS_TAB_INTERFACE), ("APPARENCE", SETTINGS_TAB_APPEARANCE),
-                           ("COULEURS", SETTINGS_TAB_COLORS), ("CANAUX", SETTINGS_TAB_CHANNELS)):
+        for title, tab in (("Interface", SETTINGS_TAB_INTERFACE), ("Apparence", SETTINGS_TAB_APPEARANCE),
+                           ("Couleurs", SETTINGS_TAB_COLORS), ("Canaux", SETTINGS_TAB_CHANNELS)):
             row.addWidget(_button(title, lambda tab=tab: self._ctl.open_advanced(tab)))
         row.addStretch(1)
-        row.addWidget(_button("TOUS LES RÉGLAGES…", lambda: self._ctl.open_advanced()))
+        row.addWidget(_button("Tous les réglages…", lambda: self._ctl.open_advanced()))
         self._add(section, card, box, holder, "apparence couleurs canaux polices tous réglages")
 
-        card, box = self._card(section, "DONNÉES")
+        card, box = self._card(section, "Données")
         self._row(section, card, box, f"Dossier de {config.APP_NAME}",
                   "Configuration, fond d'écran et journaux : utile pour une sauvegarde ou un dépannage.",
-                  _button("OUVRIR LE DOSSIER", self._ctl.open_data_folder), "journal log config sauvegarde")
+                  _button("Ouvrir le dossier", self._ctl.open_data_folder), "journal log config sauvegarde")
 
     # --------------------------------------------- interface commune des pages
     def rebuild(self, ctx: pages.PulseContext) -> None:

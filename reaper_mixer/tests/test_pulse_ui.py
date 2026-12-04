@@ -11,7 +11,9 @@ from PySide6.QtCore import QPoint, Qt  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 
 from conftest import pump  # noqa: E402
+from core import config  # noqa: E402
 from core import pulse_model as pm  # noqa: E402
+from ui import interfaces  # noqa: E402
 from ui import pulse_settings  # noqa: E402
 from ui import pulse_widgets as pw  # noqa: E402
 
@@ -113,16 +115,20 @@ def test_mute_button_reaches_the_engine(pulse, qapp):
     assert strip_of(vm, 1).mute is before
 
 
-def test_slider_sets_the_gain_and_engine_changes_move_the_slider(pulse, qapp):
+def test_fader_sets_the_gain_and_engine_changes_move_the_fader(pulse, qapp):
+    """Le fader de la ligne est celui de la console (glisser, molette, double-clic : 0 dB)."""
+    from ui.fader import Fader
+
     view, _window, vm = pulse
     controls = view.patch.rows[0].controls
-    controls.slider.setValue(pm.gain_to_slider(-12.0))
+    assert isinstance(controls.fader, Fader) and controls.fader.horizontal
+    controls.fader._user_set(-12.0)                                     # même chemin qu'un geste
     pump(qapp, 0.1)
     assert strip_of(vm, 0).gain == pytest.approx(-12.0, abs=0.2)
     vm.set_gain(0, -3.0)
     pump(qapp, 0.1)
-    assert pm.slider_to_gain(controls.slider.value()) == pytest.approx(-3.0, abs=0.2)
-    assert controls.db_label.text() == pm.format_db(-3.0)
+    assert controls.fader.value() == pytest.approx(-3.0, abs=0.2)
+    assert controls.value_label.text().startswith("-3.0<span")
 
 
 def test_engine_sync_does_not_send_commands_back(pulse, qapp):
@@ -166,9 +172,186 @@ def test_solo_mutes_the_others(pulse, qapp):
 def test_headphone_slider_drives_the_engine(pulse, qapp):
     view, _window, vm = pulse
     master = view.patch.master.controls
-    master.slider.setValue(pm.gain_to_slider(-9.0))
+    master.fader._user_set(-9.0)
     pump(qapp, 0.1)
     assert vm._headphone == pytest.approx(-9.0, abs=0.2)
+
+
+# --------------------------------------------------------------------------- #
+# Lignes façon Cantabile : VST, VU-mètre, égaliseur du casque
+# --------------------------------------------------------------------------- #
+def test_each_row_shows_its_vst_like_the_console(pulse, qapp):
+    """Les VST de chaque entrée sont dans sa ligne, à côté du volume : les mêmes que dans la console."""
+    view, window, _vm = pulse
+    for row, strip in zip(view.patch.rows, window.strips):
+        assert row.fx is not None and row.fx.isVisible()
+        assert row.fx.fx_names() == strip.fx_names()
+    assert view.patch.rows[0].fx.fx_names()                                 # démo : des plugins sur le micro
+    window._reaper.set_fx_enabled(0, 0, False)                              # bypass venu de REAPER
+    pump(qapp, 0.3)
+    assert view.patch.rows[0].fx.fx_list._pills[0]._enabled is False
+    window._reaper.set_fx_enabled(0, 0, True)
+    pump(qapp, 0.3)
+    assert view.patch.rows[0].fx.fx_list._pills[0]._enabled is True
+
+
+def test_vst_actions_in_a_row_reach_reka(pulse, qapp, monkeypatch):
+    view, window, _vm = pulse
+    calls = []
+    monkeypatch.setattr(window, "add_effect", lambda i: calls.append(("add", i)))
+    monkeypatch.setattr(window, "_open_effect", lambda i, k: calls.append(("open", i, k)))
+    monkeypatch.setattr(window, "_remove_effect", lambda i, k: calls.append(("remove", i, k)))
+    monkeypatch.setattr(window, "move_effect", lambda *args: calls.append(("move", *args)))
+    monkeypatch.setattr(window, "measure_effect", lambda i, k: calls.append(("measure", i, k)))
+    row = view.patch.rows[2].fx
+    row.addRequested.emit()
+    row.openRequested.emit(1)
+    row.removeRequested.emit(0)
+    row.measureRequested.emit(0)
+    row.moveRequested.emit(0, 1, 0, True)                                  # pill du micro copiée ici
+    assert calls == [("add", 2), ("open", 2, 1), ("remove", 2, 0), ("measure", 2, 0),
+                     ("move", 0, 1, 2, 0, True)]
+    view.patch.rows[0].fx.bypassRequested.emit(0, False)
+    pump(qapp, 0.3)
+    assert window._tracks[0].fx[0].enabled is False
+    assert any("en bypass" in line for line in view.log_model.lines())
+    view.patch.rows[0].fx.bypassRequested.emit(0, True)
+    view.patch.rows[0].fx.chainToggled.emit(False)
+    pump(qapp, 0.3)
+    assert window._tracks[0].fx_enabled is False
+    view.patch.rows[0].fx.chainToggled.emit(True)
+
+
+def test_rows_follow_the_effects_engine(qapp, pulse_cfg):
+    """FL Studio : mêmes textes que la console dans les lignes ; Voicemeeter seul : pas de VST à afficher."""
+    import main
+    from core.demo import DemoProcesses, DemoVoicemeeter
+    from ui.main_window import MainWindow
+
+    for kind in ("flstudio", "none"):
+        session = dict(pulse_cfg)
+        session["effects"] = {"host": kind}
+        processes = DemoProcesses()
+        host = main.demo_host(session, kind, processes)
+        window = MainWindow(cfg=session, vm=DemoVoicemeeter(session), reaper=host,
+                            processes=processes, persist=False)
+        window.resize(1500, 900)
+        window.show()
+        host.start()
+        pump(qapp, 0.2)
+        rows = window.pulse.patch.rows
+        if kind == "none":
+            assert not any(row.fx.isVisible() for row in rows)
+        else:
+            assert all(row.fx.isVisible() for row in rows)
+            assert rows[2].fx.fx_list._add_label == window.strips[2].fx_list._add_label == "+ Ouvrir FL Studio"
+        window.close()
+
+
+def test_rows_have_the_console_vu_meter(pulse, qapp):
+    """Le VU-mètre stéréo de la console, couché sous le fader, suit le son de l'entrée."""
+    from ui.fader import FADER_MIN_DB
+    from ui.vu_meter import VuMeter
+
+    view, _window, _vm = pulse
+    pump(qapp, 0.6)
+    meters = [row.controls.vu for row in view.patch.rows]
+    assert all(isinstance(vu, VuMeter) and vu.orientation() == Qt.Orientation.Horizontal for vu in meters)
+    assert any(max(vu._shown) > FADER_MIN_DB for vu in meters)           # démo : du son sur les entrées
+
+
+def test_headphone_row_shows_the_animated_equalizer(pulse, qapp):
+    from ui import styles
+
+    view, window, _vm = pulse
+    visualizer = view.patch.master.visualizer
+    assert view.patch.master.fx is None and visualizer is not None
+    pump(qapp, 0.4)
+    assert visualizer.isVisible() and visualizer.running()
+    assert any(bar > 0 for bar in visualizer.bars())                        # il danse au niveau du casque
+    window.set_view(interfaces.CONSOLE)                                     # écran caché : plus d'animation
+    pump(qapp, 0.1)
+    assert not visualizer.running()
+    window.set_view(interfaces.PULSE)
+    before = styles.ANIMATIONS
+    try:
+        window._cfg["ui"]["animations"] = "off"
+        window.apply_appearance()
+        assert not visualizer.isVisible() and not visualizer.running()
+    finally:
+        window._cfg["ui"]["animations"] = before
+        window.apply_appearance()
+    pump(qapp, 0.1)
+    assert visualizer.isVisible() and visualizer.running()
+
+
+def test_rows_show_the_spectrum_of_each_entry(pulse, qapp):
+    """Le même analyseur de spectre que la console, entre les VST et le volume de chaque ligne : réglage
+    commun aux deux écrans, analyse arrêtée quand la fenêtre est cachée."""
+    from core.effects import SPECTRUM_FLOOR_DB
+    from ui.main_window import PULSE_MIN_SIZE
+    from ui.pulse_pages import SPECTRUM_EXTRA_WIDTH
+
+    view, window, _vm = pulse
+    host = window._reaper
+    rows = view.patch.rows
+    assert not any(row.spectrum_shown() for row in rows) and not host._spectrum_timer.isActive()
+    check = view.settings.spectrum_check
+    assert check.isEnabled() and not check.isChecked()          # la démo (REAPER simulé) a un analyseur
+    try:
+        check.setChecked(True)
+        assert window._cfg["ui"]["spectrum"] and view.extra_width() == SPECTRUM_EXTRA_WIDTH
+        pump(qapp, 0.05)
+        assert all(row.spectrum_shown() and row.spectrum_section.isVisible() for row in rows)
+        assert view.patch.master.spectrum is None                # le casque garde son égaliseur animé
+        assert all(row.fx.x() < row.spectrum_section.x() < row.controls.fader.mapTo(row, QPoint()).x()
+                   for row in rows)
+        assert window.minimumWidth() == min(PULSE_MIN_SIZE[0] + SPECTRUM_EXTRA_WIDTH,
+                                            window._screen_area().width())
+        assert all(strip.spectrum_shown() for strip in window.strips)   # la console aussi (même réglage)
+        assert host._spectrum_timer.isActive()
+        assert _wait_for(qapp, lambda: max(rows[0].spectrum.bands()) > -60)
+        assert max(rows[0].spectrum.bands()) > max(window.strips[0].spectrum.bands())   # seul l'écran affiché
+        assert max(rows[5].spectrum.bands()) <= SPECTRUM_FLOOR_DB      # entrée sans son : à plat
+        window.hide()                                                  # fenêtre cachée : plus d'analyse
+        assert not host._spectrum_timer.isActive()
+        window.show()
+        assert host._spectrum_timer.isActive()
+        view.rebuild()                                                 # « Actualiser » : les spectres restent
+        assert all(row.spectrum_shown() for row in view.patch.rows)
+    finally:
+        check.setChecked(False)
+    assert not any(row.spectrum_shown() for row in view.patch.rows) and not host._spectrum_timer.isActive()
+    assert view.extra_width() == 0
+
+
+def test_spectrum_option_needs_an_engine_that_analyses(qapp, pulse_cfg):
+    from core.app_volume import DemoAppVolumes
+    from core.demo import DemoProcesses, DemoVoicemeeter
+    from core.effects import NoEffects
+    from ui.main_window import MainWindow
+
+    pulse_cfg["ui"]["spectrum"] = True
+    window = MainWindow(cfg=pulse_cfg, vm=DemoVoicemeeter(pulse_cfg), reaper=NoEffects(pulse_cfg),
+                        processes=DemoProcesses(), persist=False, apps=DemoAppVolumes())
+    try:
+        view = window.pulse
+        assert not view.settings.spectrum_check.isEnabled()
+        assert not any(row.spectrum_shown() for row in view.patch.rows) and view.extra_width() == 0
+    finally:
+        window.close()
+
+
+def _wait_for(app, predicate, timeout=5.0):
+    import time
+
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        app.processEvents()
+        if predicate():
+            return True
+        time.sleep(0.01)
+    return predicate()
 
 
 def test_mute_all_button(pulse, qapp):
@@ -449,8 +632,8 @@ def test_reka_engine_has_presets_and_no_compressor(pulse, qapp):
     view, _window, _vm = pulse
     assert view.presets_button.isVisible()
     assert view.ctx.routing and not view.ctx.dynamics
-    assert view.patch.engine_title.text() == "VOICEMEETER"
-    assert view._tab_buttons[pm.TAB_PATCH].text() == "PATCHBAY"
+    assert view.patch.engine_title.text() == "Voicemeeter"
+    assert view._tab_buttons[pm.TAB_PATCH].text() == "Routing"
     view.patch.select(0)
     pump(qapp, 0.05)
     assert not view.patch.inspector.comp.group.isVisible()
@@ -548,7 +731,11 @@ def test_choosing_a_first_wallpaper_makes_panels_translucent(pulse, picture):
     assert window._cfg["ui"]["panel_opacity"] == pytest.approx(0.78)
     view.set_look("panel_opacity", 0.55)
     assert window._cfg["ui"]["panel_opacity"] == pytest.approx(0.55)
-    assert "rgba(16, 26, 46, 140)" in view.patch.styleSheet()        # cartes à 55 %
+    from ui import pulse_style as style
+    from ui import styles
+
+    card = style.rgba(styles.BG_COLUMN, 0.55 * styles.INTERFACE.panel_alpha)   # cartes à 55 %, comme la console
+    assert card in view.patch.styleSheet()
 
 
 def test_unreadable_image_is_refused_and_changes_nothing(pulse, tmp_path):
@@ -641,6 +828,39 @@ def test_inspector_pan_comp_gate_reach_the_engine(pulse, qapp):
     assert not view.grab().isNull()
 
 
+def test_journal_plays_the_reka_logo_at_launch(pulse, qapp):
+    """Au lancement, le logo REKA en ASCII s'anime en tête du journal, puis y reste."""
+    view, _window, _vm = pulse
+    pump(qapp, 2.5)
+    assert not view.logo_playing()
+    assert view.patch.banner() == pm.logo_final(f"mixage tout-en-un · {config.APP_VERSION}")
+    text = view.patch.log_view.toPlainText()
+    assert pm.LOGO[3].rstrip() in text.replace("\u00a0", " ")
+    assert text.index("REKA Pulse prêt") > text.index("mixage tout-en-un")    # le journal sous le logo
+    view.play_logo()                                                        # rejoué : il s'anime
+    assert view.logo_playing() and view.patch.banner() != pm.logo_final("x")
+    view.clear_log()                                                        # « Vider » efface tout
+    pump(qapp, 0.15)
+    assert not view.logo_playing() and view.patch.banner() is None
+    assert view.patch.log_view.toPlainText().strip() == ""
+
+
+def test_journal_logo_without_animations(pulse, qapp):
+    from ui import styles
+
+    view, window, _vm = pulse
+    before = styles.ANIMATIONS
+    try:
+        window._cfg["ui"]["animations"] = "off"
+        window.apply_appearance()
+        view.play_logo()
+        assert not view.logo_playing()
+        assert view.patch.banner() == pm.logo_final(f"mixage tout-en-un · {config.APP_VERSION}")
+    finally:
+        window._cfg["ui"]["animations"] = before
+        window.apply_appearance()
+
+
 def test_side_column_can_be_hidden_from_the_settings(pulse, qapp):
     view, window, _vm = pulse
     view.show_tab(pm.TAB_PATCH)
@@ -653,8 +873,11 @@ def test_side_column_can_be_hidden_from_the_settings(pulse, qapp):
     view.settings.log_check.setChecked(True)
     view.settings.effects_check.setChecked(False)
     pump(qapp, 0.05)
-    assert view.patch.log_card.isVisible() and not view.patch.fx_card.isVisible()
+    assert view.patch.log_card.isVisible()
+    assert not any(row.fx.isVisible() for row in view.patch.rows)             # VST des lignes masqués
     view.settings.effects_check.setChecked(True)
+    pump(qapp, 0.05)
+    assert all(row.fx.isVisible() for row in view.patch.rows)
 
 
 # --------------------------------------------------------------------------- #
@@ -679,28 +902,64 @@ def test_settings_search_filters_cards_and_headings(pulse, qapp):
     assert page.tray_check.isVisible() and not page.empty_label.isVisible()
 
 
-def test_accent_swatch_recolours_the_whole_screen(pulse):
+def test_pulse_follows_the_reka_theme(pulse):
+    """Pas d'accent à part : l'écran Pulse prend le thème de la console (⚙ → Apparence)."""
+    from ui import pulse_style as style
+    from ui import styles
+
+    view, window, _vm = pulse
+    before = styles.current_theme()
+    try:
+        window._cfg["ui"]["theme"] = "orange"
+        window.apply_appearance()
+        assert style.ACCENT == styles.GREEN_NEON and style.BG == styles.BG_WINDOW
+        assert styles.GREEN_NEON in view.patch.styleSheet()
+        assert style.rgba(styles.BG_COLUMN, styles.INTERFACE.panel_alpha) in view.patch.styleSheet()
+        assert view.settings.theme_label.text().startswith("Thème en cours")
+    finally:
+        window._cfg["ui"]["theme"] = before
+        window.apply_appearance()
+    assert style.ACCENT == styles.GREEN_NEON
+
+
+def test_custom_colours_of_the_console_are_used_in_pulse(pulse, qapp):
+    """⚙ → Couleurs : la couleur d'un envoi colore ses câbles et son bouton, le fader, le Muet et le nom
+    d'une entrée sont les mêmes que dans la console."""
     from ui import pulse_style as style
 
     view, window, _vm = pulse
-    before = style.BLUE
+    window._cfg["ui"]["colors"] = {"send0@0": "#ff8800", "fader@1": "#11aa55", "mute@1": "#dd22cc",
+                                   "name@1": "#eeee00", "send1": "#3355ff"}
     try:
-        view.settings.accent_buttons["emerald"].click()
-        assert window._cfg["pulse"]["accent"] == "emerald"
-        assert style.BLUE == pm.accent_by_key("emerald").blue != before
-        assert pm.accent_by_key("emerald").teal in view.brand_label.text()
-        assert pm.accent_by_key("emerald").blue in view.patch.styleSheet()
-        assert view.settings.accent_buttons["emerald"].isChecked()
+        window.apply_appearance()
+        pump(qapp, 0.05)
+        patch = view.patch.patch
+        outputs = view.ctx.outputs
+        assert patch._cable_color(0, outputs[0], False).name() == "#ff8800"   # câble de l'entrée 1 → A1
+        assert patch._cable_color(2, outputs[0], False).name() != "#ff8800"   # les autres gardent le thème
+        assert patch._cable_color(2, outputs[1], False).name() == "#3355ff"   # envoi coloré partout
+        assert style.send_color(1, 4) == "#3355ff"
+        from ui import styles
+
+        row = view.patch.rows[1]
+        assert "#dd22cc" in row.styleSheet() and "#eeee00" in row.styleSheet()   # Muet et nom
+        assert styles.accent("fader", row.controls.fader.color_scope) == "#11aa55"  # fader de la console
+        assert styles.accent("fader", view.patch.rows[0].controls.fader.color_scope) != "#11aa55"
+        assert row.fx.fx_list.color_scope == 1 and row.controls.vu.color_scope == 1
+        view.patch.select(0)
+        pump(qapp, 0.05)
+        assert "#ff8800" in view.patch.inspector._routes[0].styleSheet()
     finally:
-        view.set_accent(pm.DEFAULT_ACCENT)
-    assert style.BLUE == pm.accent_by_key(pm.DEFAULT_ACCENT).blue
+        window._cfg["ui"]["colors"] = {}
+        window.apply_appearance()
+    assert "#ff8800" not in view.patch.inspector._routes[0].styleSheet()
 
 
-def test_unknown_accent_in_the_config_falls_back(pulse):
+def test_console_button_goes_back_to_the_console(pulse, qapp):
     view, window, _vm = pulse
-    window._cfg["pulse"]["accent"] = "inconnu"
-    view.apply_accent()
-    assert view.accent_key() == pm.DEFAULT_ACCENT
+    view.console_button.click()
+    pump(qapp, 0.1)
+    assert window.view() == interfaces.CONSOLE
 
 
 def test_buffer_setting_is_saved_and_sent_to_the_engine(pulse):

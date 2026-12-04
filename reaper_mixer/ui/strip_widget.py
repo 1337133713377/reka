@@ -31,6 +31,7 @@ from ui.fader import Fader, format_db
 from ui.fx_pill import PILL_HEIGHT, FxPill, decode_fx
 from ui.intellipan import PAD_HEIGHT, IntelliPad
 from ui.knob import Knob
+from ui.spectrum import SPECTRUM_HEIGHT, SpectrumView
 from ui.vu_meter import ClipLed, VuMeter
 
 STRIP_WIDTH = 133
@@ -56,6 +57,8 @@ ROW_HEADER_WIDTH = 100                # nom, Muet, Apps
 ROW_FX_WIDTH = 180
 ROW_ROUTING_WIDTH = 96
 ROW_PAD_WIDTH = 128
+ROW_SPECTRUM_WIDTH = 150
+SPECTRUM_SECTION_HEIGHT = SPECTRUM_HEIGHT + 8
 
 
 def unfix(widget: QWidget, width: int | None = None, height: int | None = None) -> None:
@@ -402,6 +405,148 @@ class FxList(QWidget):
 # --------------------------------------------------------------------------- #
 # Nom éditable
 # --------------------------------------------------------------------------- #
+class FxSection(QFrame):
+    """Zone « Effets » d'une strip : titre, latence, badge FX (toute la chaîne) et
+    pills des plugins (un emplacement « + » pour en ajouter). La même zone sert à
+    la console et à l'écran Pulse : les signaux donnent l'index du plugin, le
+    propriétaire y ajoute celui de la strip."""
+
+    chainToggled = Signal(bool)
+    addRequested = Signal()
+    openRequested = Signal(int)
+    bypassRequested = Signal(int, bool)
+    removeRequested = Signal(int)
+    measureRequested = Signal(int)
+    moveRequested = Signal(int, int, int, bool)   # strip et plugin d'origine, place d'insertion, copie
+
+    def __init__(self, index: int, parent: QWidget | None = None, compact: bool = False) -> None:
+        """`compact` : sans titre, badge et latence à droite des pills (lignes basses de l'écran Pulse)."""
+        super().__init__(parent)
+        self.setObjectName("section")
+        self.index = index
+        self._track: TrackInfo | None = None
+        self.title = QLabel("Effets")
+        self.title.setObjectName("sectionTitle")
+        self.latency_label = QLabel()
+        self.latency_label.setObjectName("latencyLabel")
+        self.latency_label.hide()
+        self.badge = FxBadge()
+        self.badge.clicked.connect(lambda: self.chainToggled.emit(self.badge.isChecked()))
+        if compact:
+            box = QHBoxLayout(self)
+            box.setContentsMargins(4, 4, 4, 4)
+            box.setSpacing(4)
+            self.title.hide()
+            side = QVBoxLayout()
+            side.setSpacing(2)
+            side.addWidget(self.badge, 0, Qt.AlignmentFlag.AlignHCenter)
+            side.addWidget(self.latency_label, 0, Qt.AlignmentFlag.AlignHCenter)
+            side.addStretch(1)
+        else:
+            box = QVBoxLayout(self)
+            box.setContentsMargins(5, 5, 5, 5)
+            box.setSpacing(4)
+            header = QHBoxLayout()
+            header.setContentsMargins(2, 0, 0, 0)
+            header.addWidget(self.title)
+            header.addStretch(1)
+            header.addWidget(self.latency_label)
+            header.addWidget(self.badge)
+            box.addLayout(header)
+
+        self.fx_list = FxList()
+        self.fx_list.strip_index = index
+        self.fx_list.addRequested.connect(self.addRequested)
+        self.fx_list.openRequested.connect(self.openRequested)
+        self.fx_list.bypassRequested.connect(self.bypassRequested)
+        self.fx_list.removeRequested.connect(self.removeRequested)
+        self.fx_list.measureRequested.connect(self.measureRequested)
+        self.fx_list.moveRequested.connect(self.moveRequested)
+        self.scroll = QScrollArea()
+        self.scroll.setObjectName("fxScroll")
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll.setWidget(self.fx_list)
+        self.scroll.viewport().setAutoFillBackground(False)
+        self.fx_list.setAutoFillBackground(False)
+        box.addWidget(self.scroll, 1)
+        if compact:
+            box.addLayout(side)
+        self.set_color_scope(index)
+
+    def set_color_scope(self, scope: int | str | None) -> None:
+        """Canal dont les couleurs personnalisées s'appliquent (badge, pills)."""
+        self.badge.color_scope = scope
+        self.fx_list.color_scope = scope
+
+    # ---------------------------------------------------- état venant des moteurs
+    def set_track(self, track: TrackInfo | None) -> None:
+        """Piste REAPER de la strip (None : aucune piste du projet n'écoute ses canaux)."""
+        self._track = track
+        if track is None:
+            self.fx_list.set_effects([])
+            self.badge.setEnabled(False)
+            self.badge.setToolTip("Aucune piste REAPER pour cette strip : "
+                                  "ajoute un effet pour en créer une.")
+            return
+        self.fx_list.set_effects([(fx.display_name, fx.enabled, fx.open) for fx in track.fx])
+        if self.badge.isChecked() != track.fx_enabled:
+            self.badge.blockSignals(True)
+            self.badge.setChecked(track.fx_enabled)
+            self.badge.blockSignals(False)
+            self.badge.update()
+        if track.processes_live:
+            self.badge._refresh_tooltip(self.badge.isChecked())
+        else:
+            self.badge.setToolTip(f"La piste REAPER « {track.name} » n'est pas armée en "
+                                  "écoute : ses effets ne s'appliquent pas au son.")
+
+    def set_reaper_available(self, available: bool, can_add: bool = True) -> None:
+        """REAPER joignable ? `can_add` : un effet peut être ajouté (la strip a
+        une piste, ou l'app a le droit d'en créer une)."""
+        self.fx_list.set_available(available and can_add)
+        self.badge.setEnabled(available and self._track is not None)
+
+    def configure_effects(self, add_label: str, hint: str, manages_fx: bool,
+                          chain_on_tip: str, chain_off_tip: str) -> None:
+        """Textes de la zone d'effets selon le moteur (REAPER, FL Studio, APO…)."""
+        self.fx_list.set_texts(add_label, hint)
+        self.badge.set_tooltips(chain_on_tip, chain_off_tip)
+
+    def set_fx_abilities(self, movable: bool, measurable: bool) -> None:
+        self.fx_list.set_abilities(movable, measurable)
+
+    def set_fx_costs(self, costs: list[str]) -> None:
+        self.fx_list.set_costs(costs)
+
+    def fx_names(self) -> list[str]:
+        return [fx.display_name for fx in self._track.fx] if self._track is not None else []
+
+    def fx_name(self, fx_index: int) -> str:
+        if self._track is not None and 0 <= fx_index < len(self._track.fx):
+            return self._track.fx[fx_index].display_name
+        return ""
+
+    def set_fx_hint(self, hint: str) -> None:
+        self.fx_list.set_hint(hint)
+
+    def set_latency(self, ms: float | None, per_fx: list[float | None] | None = None) -> None:
+        """Latence des plugins actifs de la strip (None : inconnue)."""
+        if per_fx is not None:
+            self.fx_list.set_latencies(per_fx)
+        if ms is None or ms < 0.05:
+            self.latency_label.hide()
+            return
+        self.latency_label.setText(f"+{ms:.1f} ms")
+        self.latency_label.setProperty("slow", ms >= 3.0)
+        self.latency_label.style().unpolish(self.latency_label)
+        self.latency_label.style().polish(self.latency_label)
+        self.latency_label.setToolTip("Délai ajouté à la voix par les plugins actifs de cette strip "
+                                      "(en plus des tampons audio)")
+        self.latency_label.show()
+
+
 class EditableLabel(QWidget):
     """Label centré ; double-clic pour le renommer (Entrée valide, Échap annule)."""
 
@@ -511,6 +656,16 @@ class StripWidget(QFrame):
             self.apps = AppsButton(self)
             self.apps.clicked.connect(lambda: self.appsRequested.emit(self.index))
 
+        # Analyseur de spectre (REAPER ou moteur REKA) : affiché sur demande (show_spectrum)
+        self.spectrum_section = make_section()
+        self.spectrum_section.setParent(self)
+        spectrum_box = QVBoxLayout(self.spectrum_section)
+        spectrum_box.setContentsMargins(4, 4, 4, 4)
+        self.spectrum = SpectrumView()
+        spectrum_box.addWidget(self.spectrum)
+        self.spectrum_section.hide()
+        self._spectrum_on = False
+
         self.fader_section = make_section()
         self.fader_section.setParent(self)
         self.clip = ClipLed(self.fader_section)
@@ -531,7 +686,8 @@ class StripWidget(QFrame):
         self.set_layout(styles.ORIENTATION, styles.DENSITY)
 
         # Couleurs personnalisées : chaque élément dessiné connaît son canal
-        for widget in (self.fader, self.vu, self.fx_badge, self.fx_list, self.pad, self.apps):
+        for widget in (self.fader, self.vu, self.fx_badge, self.fx_list, self.pad, self.apps,
+                       self.spectrum):
             if widget is not None:
                 widget.color_scope = index
         for route, knob in enumerate(self.knobs):
@@ -552,46 +708,18 @@ class StripWidget(QFrame):
             self.setStyleSheet(sheet)
 
     # ------------------------------------------------------------ sections
-    def _build_fx_section(self) -> QFrame:
-        section = make_section()
-        section.setParent(self)
-        box = QVBoxLayout(section)
-        box.setContentsMargins(5, 5, 5, 5)
-        box.setSpacing(4)
-
-        header = QHBoxLayout()
-        header.setContentsMargins(2, 0, 0, 0)
-        self.fx_title = QLabel("Effets")
-        self.fx_title.setObjectName("sectionTitle")
-        header.addWidget(self.fx_title)
-        header.addStretch(1)
-        self.latency_label = QLabel()
-        self.latency_label.setObjectName("latencyLabel")
-        self.latency_label.hide()
-        header.addWidget(self.latency_label)
-        self.fx_badge = FxBadge()
-        self.fx_badge.clicked.connect(lambda: self.chainToggled.emit(self.index, self.fx_badge.isChecked()))
-        header.addWidget(self.fx_badge)
-        box.addLayout(header)
-
-        self.fx_list = FxList()
-        self.fx_list.strip_index = self.index
-        self.fx_list.addRequested.connect(lambda: self.fxAddRequested.emit(self.index))
-        self.fx_list.openRequested.connect(lambda i: self.fxOpenRequested.emit(self.index, i))
-        self.fx_list.bypassRequested.connect(lambda i, on: self.fxBypassRequested.emit(self.index, i, on))
-        self.fx_list.removeRequested.connect(lambda i: self.fxRemoveRequested.emit(self.index, i))
-        self.fx_list.measureRequested.connect(lambda i: self.fxMeasureRequested.emit(self.index, i))
-        self.fx_list.moveRequested.connect(
+    def _build_fx_section(self) -> FxSection:
+        section = FxSection(self.index, self)
+        self.fx_title, self.latency_label = section.title, section.latency_label
+        self.fx_badge, self.fx_list = section.badge, section.fx_list
+        section.chainToggled.connect(lambda on: self.chainToggled.emit(self.index, on))
+        section.addRequested.connect(lambda: self.fxAddRequested.emit(self.index))
+        section.openRequested.connect(lambda i: self.fxOpenRequested.emit(self.index, i))
+        section.bypassRequested.connect(lambda i, on: self.fxBypassRequested.emit(self.index, i, on))
+        section.removeRequested.connect(lambda i: self.fxRemoveRequested.emit(self.index, i))
+        section.measureRequested.connect(lambda i: self.fxMeasureRequested.emit(self.index, i))
+        section.moveRequested.connect(
             lambda strip, i, gap, copy: self.fxMoveRequested.emit(strip, i, self.index, gap, copy))
-        scroll = QScrollArea()
-        scroll.setObjectName("fxScroll")
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        scroll.setWidget(self.fx_list)
-        scroll.viewport().setAutoFillBackground(False)
-        self.fx_list.setAutoFillBackground(False)
-        box.addWidget(scroll, 1)
         return section
 
     def _build_routing_section(self, labels: list[str]) -> QFrame:
@@ -642,7 +770,7 @@ class StripWidget(QFrame):
                                         interfaces.DEFAULT_ORIENTATION)
         density = interfaces.choice(density, interfaces.DENSITIES, interfaces.DEFAULT_DENSITY)
         self.fx_title.setVisible(styles.INTERFACE.titles)
-        key = (orientation, density, styles.INTERFACE.decor, styles.INTERFACE.big)
+        key = (orientation, density, styles.INTERFACE.decor, styles.INTERFACE.big, self._spectrum_on)
         if key == self._layout_key:
             return
         self._layout_key = key
@@ -657,6 +785,22 @@ class StripWidget(QFrame):
             self._arrange_column(factor, STRIP_WIDTHS[density])
         self.updateGeometry()
         self.update()
+
+    def show_spectrum(self, on: bool) -> None:
+        """Affiche (ou cache) l'analyseur de spectre de la strip."""
+        if on == self._spectrum_on:
+            return
+        self._spectrum_on = on
+        self.spectrum_section.setVisible(on)
+        if not on:
+            self.spectrum.reset()
+        if self._layout_key is not None:
+            orientation, density = self._layout_key[0], self._layout_key[1]
+            self._layout_key = None
+            self.set_layout(orientation, density)
+
+    def spectrum_shown(self) -> bool:
+        return self._spectrum_on
 
     def _apply_target_sizes(self, big: bool) -> None:
         """Taille des cibles : normale, ou agrandie pour le tactile."""
@@ -691,6 +835,9 @@ class StripWidget(QFrame):
         layout.addWidget(self.fx_section)
         layout.addWidget(self.routing_section)
         layout.addWidget(self.pad_section)
+        if self._spectrum_on:
+            unfix(self.spectrum_section, height=SPECTRUM_SECTION_HEIGHT)
+            layout.addWidget(self.spectrum_section)
         if self.apps is not None:
             row = QHBoxLayout()
             row.setSpacing(4)
@@ -753,6 +900,9 @@ class StripWidget(QFrame):
         layout.addWidget(self.fx_section)
         layout.addWidget(self.routing_section)
         layout.addWidget(self.pad_section, 0, Qt.AlignmentFlag.AlignVCenter)
+        if self._spectrum_on:
+            unfix(self.spectrum_section, width=ROW_SPECTRUM_WIDTH, height=self._routing_height)
+            layout.addWidget(self.spectrum_section)
         layout.addWidget(self.fader_section, 1)
 
         self.fader.setOrientation(Qt.Orientation.Horizontal)
@@ -793,67 +943,32 @@ class StripWidget(QFrame):
     def set_track(self, track: TrackInfo | None) -> None:
         """Piste REAPER de la strip (None : aucune piste du projet n'écoute ses canaux)."""
         self._track = track
-        if track is None:
-            self.fx_list.set_effects([])
-            self.fx_badge.setEnabled(False)
-            self.fx_badge.setToolTip("Aucune piste REAPER pour cette strip : "
-                                     "ajoute un effet pour en créer une.")
-            return
-        self.fx_list.set_effects([(fx.display_name, fx.enabled, fx.open) for fx in track.fx])
-        if self.fx_badge.isChecked() != track.fx_enabled:
-            self.fx_badge.blockSignals(True)
-            self.fx_badge.setChecked(track.fx_enabled)
-            self.fx_badge.blockSignals(False)
-            self.fx_badge.update()
-        if track.processes_live:
-            self.fx_badge._refresh_tooltip(self.fx_badge.isChecked())
-        else:
-            self.fx_badge.setToolTip(f"La piste REAPER « {track.name} » n'est pas armée en "
-                                     "écoute : ses effets ne s'appliquent pas au son.")
+        self.fx_section.set_track(track)
 
     def set_reaper_available(self, available: bool, can_add: bool = True) -> None:
-        """REAPER joignable ? `can_add` : un effet peut être ajouté (la strip a
-        une piste, ou l'app a le droit d'en créer une)."""
-        self.fx_list.set_available(available and can_add)
-        self.fx_badge.setEnabled(available and self._track is not None)
+        self.fx_section.set_reaper_available(available, can_add)
 
     def configure_effects(self, add_label: str, hint: str, manages_fx: bool,
                           chain_on_tip: str, chain_off_tip: str) -> None:
-        """Textes de la zone d'effets selon le moteur (REAPER, FL Studio, APO…)."""
-        self.fx_list.set_texts(add_label, hint)
-        self.fx_badge.set_tooltips(chain_on_tip, chain_off_tip)
+        self.fx_section.configure_effects(add_label, hint, manages_fx, chain_on_tip, chain_off_tip)
 
     def set_fx_abilities(self, movable: bool, measurable: bool) -> None:
-        self.fx_list.set_abilities(movable, measurable)
+        self.fx_section.set_fx_abilities(movable, measurable)
 
     def set_fx_costs(self, costs: list[str]) -> None:
-        self.fx_list.set_costs(costs)
+        self.fx_section.set_fx_costs(costs)
 
     def fx_names(self) -> list[str]:
-        return [fx.display_name for fx in self._track.fx] if self._track is not None else []
+        return self.fx_section.fx_names()
 
     def set_fx_hint(self, hint: str) -> None:
-        self.fx_list.set_hint(hint)
+        self.fx_section.set_fx_hint(hint)
 
     def set_latency(self, ms: float | None, per_fx: list[float | None] | None = None) -> None:
-        """Latence des plugins actifs de la strip (None : inconnue)."""
-        if per_fx is not None:
-            self.fx_list.set_latencies(per_fx)
-        if ms is None or ms < 0.05:
-            self.latency_label.hide()
-            return
-        self.latency_label.setText(f"+{ms:.1f} ms")
-        self.latency_label.setProperty("slow", ms >= 3.0)
-        self.latency_label.style().unpolish(self.latency_label)
-        self.latency_label.style().polish(self.latency_label)
-        self.latency_label.setToolTip("Délai ajouté à la voix par les plugins actifs de cette strip "
-                                      "(en plus des tampons audio)")
-        self.latency_label.show()
+        self.fx_section.set_latency(ms, per_fx)
 
     def fx_name(self, fx_index: int) -> str:
-        if self._track is not None and 0 <= fx_index < len(self._track.fx):
-            return self._track.fx[fx_index].display_name
-        return ""
+        return self.fx_section.fx_name(fx_index)
 
     def strip_name(self) -> str:
         return self.name.text()
