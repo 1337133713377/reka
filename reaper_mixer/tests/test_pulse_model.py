@@ -362,3 +362,39 @@ def test_setting_search_ignores_case_and_accents_and_needs_every_word():
     assert not pm.setting_matches("zone latence", "Réduire dans la zone de notification")
     assert pm.setting_matches("latence", "Tampon audio", "buffer latence")       # n'importe lequel des textes
     assert not pm.setting_matches("tampon", "Fond d'écran")
+
+
+# ---------------------------------------------------------------- logo animé du journal
+def _text(frame):
+    return ["".join(chunk for chunk, _role in line) for line in frame]
+
+
+def test_logo_animation_draws_the_logo_then_settles():
+    frames = pm.logo_frames("mixage tout-en-un · 0.8.0")
+    assert 30 <= len(frames) <= 60                                          # ≈ 2 s
+    assert len(frames) * pm.LOGO_FRAME_MS <= 3000
+    first, last = _text(frames[0]), _text(frames[-1])
+    assert all(len(line) <= pm.LOGO_STEP for line in first[:len(pm.LOGO)])  # il commence à se dessiner
+    assert last[:len(pm.LOGO)] == [line.rstrip() for line in pm.LOGO]       # puis il est entier
+    assert last[-1] == "mixage tout-en-un · 0.8.0" and last[-2] == pm.logo_wave(0)
+    assert frames[-1] == pm.logo_final("mixage tout-en-un · 0.8.0")
+    widths = [len(line) for frame in frames for line in _text(frame)]
+    assert max(widths) <= max(pm.LOGO_WIDTH, len("mixage tout-en-un · 0.8.0"))   # tient dans le journal
+    revealed = [max(len(line) for line in _text(frame)[:len(pm.LOGO)]) for frame in frames]
+    assert revealed == sorted(revealed)                                     # le logo ne recule jamais
+
+
+def test_logo_shine_crosses_the_logo_and_the_wave_scrolls():
+    frames = pm.logo_frames("x")
+    shine = [i for i, frame in enumerate(frames)
+             if any(role == pm.ROLE_SHINE for line in frame for _chunk, role in line)]
+    assert shine and not any(role == pm.ROLE_SHINE for line in frames[-1] for _c, role in line)
+    waves = {_text(frame)[len(pm.LOGO)] for frame in frames if _text(frame)[len(pm.LOGO)]}
+    assert len(waves) > 3                                                   # l'onde défile
+    assert pm.logo_wave(0) != pm.logo_wave(1) and len(pm.logo_wave(7)) == pm.LOGO_WIDTH
+    assert pm.logo_wave(len(pm.LOGO_WAVE)) == pm.logo_wave(0)
+
+
+def test_logo_segments_group_roles():
+    line = pm._segments("abcd", lambda c: "x" if c < 2 else "y")
+    assert line == (("ab", "x"), ("cd", "y"))

@@ -11,6 +11,7 @@ from PySide6.QtCore import QPoint, Qt  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 
 from conftest import pump  # noqa: E402
+from core import config  # noqa: E402
 from core import pulse_model as pm  # noqa: E402
 from ui import interfaces  # noqa: E402
 from ui import pulse_settings  # noqa: E402
@@ -756,6 +757,39 @@ def test_inspector_pan_comp_gate_reach_the_engine(pulse, qapp):
         pump(qapp, 0.1)
         assert "compresseur" in view.log_model.text()
     assert not view.grab().isNull()
+
+
+def test_journal_plays_the_reka_logo_at_launch(pulse, qapp):
+    """Au lancement, le logo REKA en ASCII s'anime en tête du journal, puis y reste."""
+    view, _window, _vm = pulse
+    pump(qapp, 2.5)
+    assert not view.logo_playing()
+    assert view.patch.banner() == pm.logo_final(f"mixage tout-en-un · {config.APP_VERSION}")
+    text = view.patch.log_view.toPlainText()
+    assert pm.LOGO[3].rstrip() in text.replace("\u00a0", " ")
+    assert text.index("REKA Pulse prêt") > text.index("mixage tout-en-un")    # le journal sous le logo
+    view.play_logo()                                                        # rejoué : il s'anime
+    assert view.logo_playing() and view.patch.banner() != pm.logo_final("x")
+    view.clear_log()                                                        # « Vider » efface tout
+    pump(qapp, 0.15)
+    assert not view.logo_playing() and view.patch.banner() is None
+    assert view.patch.log_view.toPlainText().strip() == ""
+
+
+def test_journal_logo_without_animations(pulse, qapp):
+    from ui import styles
+
+    view, window, _vm = pulse
+    before = styles.ANIMATIONS
+    try:
+        window._cfg["ui"]["animations"] = "off"
+        window.apply_appearance()
+        view.play_logo()
+        assert not view.logo_playing()
+        assert view.patch.banner() == pm.logo_final(f"mixage tout-en-un · {config.APP_VERSION}")
+    finally:
+        window._cfg["ui"]["animations"] = before
+        window.apply_appearance()
 
 
 def test_side_column_can_be_hidden_from_the_settings(pulse, qapp):

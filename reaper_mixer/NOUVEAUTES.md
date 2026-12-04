@@ -15,7 +15,8 @@ effets, REAPER, FL Studio ou Equalizer APO. REKA se met ensuite à jour toute se
   la pill **Écran Pulse** du Master ou le bouton **Console REKA** de Pulse.
   Chaque entrée y tient sur une ligne, comme le style Cantabile : ses **VST juste à côté de son
   volume** (ouvrir, bypass, supprimer, glisser, ajouter), son fader et son **VU-mètre** stéréo ;
-  la ligne du casque montre l'**égaliseur animé**.
+  la ligne du casque montre l'**égaliseur animé**. Au lancement, le **logo REKA en ASCII** s'anime
+  en tête du journal.
   `REKA.exe --view pulse` saute la question.
 - **Styles d'interface** : nouvel onglet ⚙ → Interface. Toute la console change de forme, pas
   seulement de couleur : **Cantabile** (gris plats, angles nets, canaux en lignes façon rack),

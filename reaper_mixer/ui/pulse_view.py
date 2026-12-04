@@ -93,6 +93,11 @@ class PulseView(QWidget):
         self._log_timer.setInterval(LOG_REFRESH_MS)
         self._log_timer.timeout.connect(self._show_log)
         self.log_model.subscribe(self._log_timer.start)
+        self._logo_frames: list[pm.LogoFrame] = []
+        self._logo_index = 0
+        self._logo_timer = QTimer(self)
+        self._logo_timer.setInterval(pm.LOGO_FRAME_MS)
+        self._logo_timer.timeout.connect(self._logo_step)
         self._load_appearance()
 
         root = QVBoxLayout(self)
@@ -117,6 +122,7 @@ class PulseView(QWidget):
         saved = self._section().get("tab")
         self.show_tab(saved if isinstance(saved, str) else pm.DEFAULT_TAB, remember=False)
         self._refresh_presets()
+        self.play_logo()
         self.log(f"{config.APP_NAME} Pulse prêt.")
 
     # ------------------------------------------------------------ construction
@@ -430,7 +436,32 @@ class PulseView(QWidget):
         self.log_model.add(message, key)
 
     def clear_log(self) -> None:
+        self._logo_timer.stop()
+        self._logo_frames = []
+        self.patch.set_banner(None)
         self.log_model.clear()
+
+    # ------------------------------------------------------- logo du journal
+    def play_logo(self) -> None:
+        """Au lancement : le logo REKA en ASCII s'anime en tête du journal (il se dessine, un reflet le
+        traverse, l'onde défile, la devise s'écrit), puis y reste. Sans animations décoratives (⚙ →
+        Interface → Animations) : directement l'image finale."""
+        frames = pm.logo_frames(f"mixage tout-en-un · {config.APP_VERSION}")
+        self._logo_frames = frames if styles.animations("on") else frames[-1:]
+        self._logo_index = 0
+        self._logo_step()
+        if self._logo_index < len(self._logo_frames):
+            self._logo_timer.start()
+
+    def logo_playing(self) -> bool:
+        return self._logo_timer.isActive()
+
+    def _logo_step(self) -> None:
+        if self._logo_index < len(self._logo_frames):
+            self.patch.set_banner(self._logo_frames[self._logo_index])
+            self._logo_index += 1
+        if self._logo_index >= len(self._logo_frames):
+            self._logo_timer.stop()
 
     def _show_log(self) -> None:
         self.patch.show_log(self.log_model.text())

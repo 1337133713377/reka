@@ -18,6 +18,7 @@ repartent vers `ctl` (la vue principale), qui les envoie au moteur et les écrit
 
 from __future__ import annotations
 
+import html
 from dataclasses import dataclass, field
 from typing import Callable
 
@@ -47,6 +48,7 @@ STRIPS_MAX_WIDTH = 680         # … cette largeur à côté du patchbay,
 STRIPS_SOLO_WIDTH = 960        # … et celle-ci quand il n'y a pas de patchbay (mode autonome)
 SIDE_WIDTH = 256               # colonne de droite : journal
 LOG_MIN_HEIGHT = 130
+LOGO_FONT_PX = 13              # logo ASCII du journal (le texte du journal est en 11 px)
 
 
 @dataclass
@@ -539,6 +541,8 @@ class PatchbayPage(Page):
         clear.clicked.connect(lambda _checked=False: ctl.clear_log())
         log_head.addWidget(clear)
         log_box.addLayout(log_head)
+        self._log_text = ""
+        self._banner: pm.LogoFrame | None = None
         self.log_view = QPlainTextEdit()
         self.log_view.setReadOnly(True)
         self.log_view.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
@@ -621,7 +625,33 @@ class PatchbayPage(Page):
         return [(row.controls.index, row.fx) for row in self.rows if row.fx is not None]
 
     def show_log(self, text: str) -> None:
-        self.log_view.setPlainText(text)
+        """Les lignes du journal (la plus récente d'abord), sous le logo s'il est affiché."""
+        self._log_text = text
+        self._render_log()
+
+    def set_banner(self, frame: pm.LogoFrame | None) -> None:
+        """Une image du logo REKA animé, en tête du journal (None : pas de logo)."""
+        self._banner = frame
+        self._render_log()
+
+    def banner(self) -> pm.LogoFrame | None:
+        return self._banner
+
+    def _render_log(self) -> None:
+        colors = {pm.ROLE_LOGO: style.ACCENT, pm.ROLE_SHINE: style.TEXT, pm.ROLE_TAGLINE: style.DIM,
+                  pm.ROLE_WAVE: styles.mix(style.DANGER, style.ACCENT, 0.25)}     # le trait de pouls du logo
+        parts: list[str] = []
+        if self._banner:
+            parts += ["".join(f'<span style="color:{colors.get(role, style.DIM)};'
+                              f' font-size:{11 if role == pm.ROLE_TAGLINE else LOGO_FONT_PX}px">'
+                              f'{_html_text(text)}</span>' for text, role in line) for line in self._banner]
+            parts.append("")
+        parts += [f'<span style="color:{style.DIM}">{_html_text(line)}</span>'
+                  for line in self._log_text.splitlines()]
+        self.log_view.clear()
+        if parts:
+            self.log_view.appendHtml("<br>".join(parts))
+            self.log_view.verticalScrollBar().setValue(0)
 
     # ------------------------------------------------------------- sélection
     def selected(self) -> int:
@@ -673,6 +703,7 @@ class PatchbayPage(Page):
     def refresh_colors(self, opacity: float) -> None:
         for row in [*self.rows, *([self.master] if self.master is not None else [])]:
             row.apply_colors(opacity)
+        self._render_log()                        # le logo du journal prend les couleurs du thème
         self.inspector.refresh_colors()
         self.patch.update()
 
@@ -814,6 +845,11 @@ class EffectsPage(Page):
         layout.addWidget(make_label("Effets par entrée", kind="caption"))
         self.panel = EffectsPanel(ctl, columns=3)
         layout.addWidget(self.panel, 1)
+
+
+def _html_text(text: str) -> str:
+    """Texte brut → HTML du journal : caractères spéciaux échappés, espaces gardées (logo en ASCII)."""
+    return html.escape(text, quote=False).replace(" ", "&nbsp;")
 
 
 def logo_pixmap(path: str, height: int) -> QPixmap | None:

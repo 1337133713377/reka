@@ -297,7 +297,8 @@ Au premier lancement (après le choix des moteurs), REKA demande l'écran princi
     de la console (⚙ → Couleurs, par canal ou pour toute la console) ; le fader, le VU, le
     Muet, le nom et le fond de chaque entrée aussi.
   - À droite : **Entrée sélectionnée** (envois et position de la ligne cliquée) et
-    **journal des actions**. L'onglet **Effets** liste toutes les chaînes, avec un filtre.
+    **journal des actions** (au lancement, le logo REKA s'y dessine en ASCII : reflet, onde qui
+    défile, devise ; l'image finale seulement si les animations sont coupées). L'onglet **Effets** liste toutes les chaînes, avec un filtre.
   - En haut : **Presets** (enregistrer / rappeler l'état de la console), **Redémarrer**
     (le moteur audio de Voicemeeter), **Tout couper** et **Console REKA**.
   - **Réglages** : une page avec recherche (moteurs, noms des entrées, thème et couleurs,
