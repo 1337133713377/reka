@@ -159,6 +159,26 @@ Coupe ton micro dans REKA : le **micro barré s'affiche dans Discord**, et l'inv
 <tr>
 <td valign="top">
 
+### Le spectre de chaque entrée
+
+**⚙ → Interface → Spectre** : sous chaque Intellipan, le son de l'entrée **après ses effets**, des graves (à gauche) aux aigus, en barres qui retombent doucement avec un chapeau sur les crêtes. Pratique pour voir ce que fait ton égaliseur ou si ton micro capte trop de grave.
+
+- **Avec REAPER** : REKA installe l'effet « **REKA Spectrum** » et le place tout seul en dernier sur la piste de chaque strip. Il laisse passer le son tel quel et n'apparaît pas dans tes effets.
+- **Avec le moteur REKA (intégré)** : il calcule le spectre lui-même.
+- Sur l'**écran Pulse**, il se place dans chaque ligne, entre les VST et le volume. C'est le même réglage pour les deux écrans.
+- Il se met en pause quand la fenêtre est réduite.
+
+</td>
+<td width="44%">
+<img src="docs/spectre.png" alt="Un analyseur de spectre sous l'Intellipan de trois strips">
+</td>
+</tr>
+</table>
+
+<table>
+<tr>
+<td valign="top">
+
 ### Un Master qui dit tout
 
 - **Badge de connexion** : vert, tout répond ; rouge, un moteur a décroché.
@@ -271,6 +291,7 @@ Au lancement, REKA te demande sur quel écran s'ouvrir : la **console REKA** hab
 </p>
 
 - **Une ligne par entrée**, comme le style Cantabile de la console : nom, Muet et Solo, **ses VST** juste à côté (clic : ouvrir, clic droit : bypass ou supprimer, glisser : déplacer, « + » : ajouter), puis son **fader** et son **VU-mètre** stéréo. La ligne du casque montre l'égaliseur animé.
+- **Spectre** (Réglages → Affichage, ou ⚙ → Interface sur la console) : l'analyseur de spectre de chaque entrée s'ajoute à sa ligne, entre ses VST et son volume.
 - **Routing** : chaque entrée est reliée par un câble à ses sorties, Monitor, Mic Out, Discord et Obs. Glisse le rond d'une entrée vers une sortie pour l'y envoyer, clique sur un câble pour le couper. Trait plein : sortie physique (A), tirets : sortie virtuelle (B). Clique sur une ligne pour régler ses envois et sa position, à droite.
 - **Tes couleurs** : chaque câble et chaque bouton d'envoi a la couleur du knob correspondant dans la console ; fader, VU-mètre, badge FX, Muet, nom et fond de chaque entrée reprennent les couleurs choisies dans **⚙ → Couleurs**.
 - **Effets** : l'onglet du même nom liste toutes les chaînes de plugins, avec un filtre.
