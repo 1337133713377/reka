@@ -324,13 +324,13 @@ class SettingsPage(pages.Page):
         self.effects_check = QCheckBox("Affiché")
         self.effects_check.setChecked(self._ctl.layout_flag("show_effects"))
         self.effects_check.toggled.connect(lambda on: self._ctl.set_layout_flag("show_effects", bool(on)))
-        self._row(section, card, box, "Effets à droite du patchbay",
-                  "La chaîne d'effets de chaque entrée, à côté des câbles.", self.effects_check,
-                  "colonne latérale plugins")
+        self._row(section, card, box, "VST dans chaque entrée",
+                  "Les plugins de chaque entrée, à côté de son volume (comme le style Cantabile de la console).",
+                  self.effects_check, "effets plugins vst ligne colonne")
         self.log_check = QCheckBox("Affiché")
         self.log_check.setChecked(self._ctl.layout_flag("show_log"))
         self.log_check.toggled.connect(lambda on: self._ctl.set_layout_flag("show_log", bool(on)))
-        self._row(section, card, box, "Journal sous les effets", "Les dernières actions, utile pour comprendre "
+        self._row(section, card, box, "Journal à droite", "Les dernières actions, utile pour comprendre "
                   "ce qui a changé.", self.log_check, "historique colonne latérale")
 
         card, box = self._card(section, "Fond d'écran")

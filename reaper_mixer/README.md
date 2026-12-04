@@ -285,14 +285,19 @@ Au premier lancement (après le choix des moteurs), REKA demande l'écran princi
 - **Console REKA** : les strips côte à côte et le Master, avec les styles et les thèmes.
 - **Écran Pulse** (repris de VoiceConnector) : tout sur une page, dans le style de REKA
   (thème, couleurs personnalisées, police, arrondis et fond d'écran de la console).
-  - **Routing** : les entrées à gauche (volume, Muet, Solo), les sorties à droite (Monitor,
-    Mic Out, Discord, Obs), reliées par des câbles. Tirer un câble envoie l'entrée, cliquer
+  - **Une ligne par entrée**, comme le style Cantabile : nom, Muet et Solo, ses VST (les pills
+    de la console : clic = fenêtre, clic droit = bypass / supprimer / mesurer, glisser =
+    déplacer ou copier, « + » = ajouter, badge FX = toute la chaîne), puis le fader et le
+    VU-mètre stéréo couchés. La ligne du casque montre l'égaliseur animé (il suit le réglage
+    des animations).
+  - **Routing** : les entrées à gauche, les sorties à droite (Monitor, Mic Out, Discord, Obs),
+    reliées par des câbles. Tirer un câble envoie l'entrée, cliquer
     dessus le coupe ; trait plein = bus A, tirets = bus B, pointillés ambre = entrée
     virtuelle vers un bus B (risque de boucle). Chaque câble a la couleur du knob d'envoi
     de la console (⚙ → Couleurs, par canal ou pour toute la console) ; le fader, le VU, le
     Muet, le nom et le fond de chaque entrée aussi.
-  - **Effets par entrée** et **journal des actions** à droite.
-  - Barre **Entrée sélectionnée** en bas : position (pan) et envois.
+  - À droite : **Entrée sélectionnée** (envois et position de la ligne cliquée) et
+    **journal des actions**. L'onglet **Effets** liste toutes les chaînes, avec un filtre.
   - En haut : **Presets** (enregistrer / rappeler l'état de la console), **Redémarrer**
     (le moteur audio de Voicemeeter), **Tout couper** et **Console REKA**.
   - **Réglages** : une page avec recherche (moteurs, noms des entrées, thème et couleurs,

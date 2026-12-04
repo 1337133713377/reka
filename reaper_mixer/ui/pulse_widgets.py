@@ -1,6 +1,7 @@
 """
-Éléments graphiques de l'écran Pulse : VU-mètre, curseur à réinitialisation, voyant, boutons à bascule,
-menu contextuel et Patchbay (câbles qu'on tire d'une entrée vers une sortie).
+Éléments graphiques de l'écran Pulse : égaliseur animé, curseur à réinitialisation, voyant, boutons à
+bascule, menu contextuel et Patchbay (câbles qu'on tire d'une entrée vers une sortie). Les faders, VU-mètres
+et pills d'effets des lignes sont ceux de la console (ui.fader, ui.vu_meter, ui.strip_widget.FxSection).
 
 Tout est peint aux couleurs de la console REKA (`pulse_style`, relu dans le thème en cours) : un câble prend
 la couleur du knob d'envoi de sa sortie (Monitor, Mic Out…), celle de son canal s'il en a une.
@@ -15,71 +16,73 @@ from PySide6.QtWidgets import QMenu, QPushButton, QSizePolicy, QSlider, QWidget
 from core import pulse_model as pm
 from ui import pulse_style as style
 from ui import styles
+from ui.master_widget import VISUALIZER_MS, Visualizer
 
 
 # --------------------------------------------------------------------------- #
 # Petits éléments
 # --------------------------------------------------------------------------- #
-class MeterBar(QWidget):
-    """VU-mètre comme ceux de la console : couleur des VU-mètres (thème ou couleur choisie pour le canal),
-    puis jaune et rouge près du maximum (0 … 100 %)."""
+class SoundVisualizer(Visualizer):
+    """L'égaliseur animé de la console (style « Lecteur 2000 »), aux couleurs du thème : des barres qui
+    dansent au niveau du casque, sur la ligne du casque. Animé selon le réglage des animations (aucune
+    animation : il se cache) ; il s'arrête quand l'écran Pulse n'est pas affiché."""
 
-    def __init__(self, vertical: bool = True, parent: QWidget | None = None) -> None:
+    def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self._vertical = vertical
-        self._percent = 0.0
-        self.color: str | None = None          # couleur des VU-mètres du canal (None : celle du thème)
-        if vertical:
-            self.setFixedWidth(10)
-            self.setMinimumHeight(40)
+        self.setMinimumHeight(0)
+        self.setMaximumHeight(16777215)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.setToolTip("Égaliseur animé au rythme du casque")
+
+    @staticmethod
+    def animated() -> bool:
+        return bool(VISUALIZER_MS.get(styles.ANIMATIONS))
+
+    def refresh_animation(self) -> None:
+        interval = VISUALIZER_MS.get(styles.ANIMATIONS)
+        if interval and self.isVisible():
+            self._timer.start(interval)
         else:
-            self.setFixedHeight(6)
-            self.setMinimumWidth(40)
+            self._timer.stop()
 
-    def percent(self) -> float:
-        return self._percent
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        self.refresh_animation()
 
-    def set_percent(self, percent: float) -> None:
-        percent = max(0.0, min(100.0, float(percent)))
-        if round(percent, 1) == round(self._percent, 1):
-            return
-        self._percent = percent
-        self.update()
+    def hideEvent(self, event) -> None:  # noqa: N802
+        super().hideEvent(event)
+        self._timer.stop()
 
-    def _fill_brush(self, width: int, height: int) -> QBrush:
-        if self._vertical:
-            gradient = QLinearGradient(0.0, float(height), 0.0, 0.0)
-        else:
-            gradient = QLinearGradient(0.0, 0.0, float(width), 0.0)
-        base = self.color or style.ACCENT
-        for position, color in ((0.0, base), (0.72, base), (0.86, styles.VU_YELLOW), (1.0, styles.VU_RED)):
-            gradient.setColorAt(position, QColor(color))
-        return QBrush(gradient)
-
-    def paintEvent(self, _event) -> None:  # noqa: N802 (API Qt)
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        width, height = self.width(), self.height()
-        rect = QRectF(0.5, 0.5, width - 1.0, height - 1.0)
-        radius = min(3.0, rect.width() / 2.0, rect.height() / 2.0)
-        track = QPainterPath()
-        track.addRoundedRect(rect, radius, radius)
-        painter.fillPath(track, QColor(style.TRACK))
-        if self._percent > 0.0:
-            painter.save()
-            painter.setClipPath(track)
-            if self._vertical:
-                filled = (height - 2) * self._percent / 100.0
-                painter.fillRect(QRectF(1.0, height - 1.0 - filled, width - 2.0, filled),
-                                 self._fill_brush(width, height))
-            else:
-                filled = (width - 2) * self._percent / 100.0
-                painter.fillRect(QRectF(1.0, 1.0, filled, height - 2.0), self._fill_brush(width, height))
-            painter.restore()
-        painter.setPen(QPen(QColor(style.LINE_SOFT), 1))
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawRoundedRect(rect, radius, radius)
-        painter.end()
+    def paintEvent(self, _event) -> None:  # noqa: N802
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rect = QRectF(0.5, 0.5, self.width() - 1.0, self.height() - 1.0)
+        radius = styles.rad(6)
+        p.setPen(QPen(QColor(style.LINE_SOFT), 1))
+        p.setBrush(QColor(style.TRACK))
+        p.drawRoundedRect(rect, radius, radius)
+        inner = rect.adjusted(6, 6, -6, -6)
+        bands = len(self._bars)
+        gap = 3.0
+        width = (inner.width() - gap * (bands - 1)) / bands
+        base = styles.accent("vu", styles.MASTER_SCOPE)
+        gradient = QLinearGradient(0, inner.bottom(), 0, inner.top())
+        gradient.setColorAt(0.0, QColor(base))
+        gradient.setColorAt(0.65, QColor(base))
+        gradient.setColorAt(0.85, QColor(styles.VU_YELLOW))
+        gradient.setColorAt(1.0, QColor(styles.VU_RED))
+        p.setPen(Qt.PenStyle.NoPen)
+        for n in range(bands):
+            x = inner.left() + n * (width + gap)
+            p.setBrush(styles.color(base, 0.10))
+            p.drawRoundedRect(QRectF(x, inner.top(), width, inner.height()), 1.5, 1.5)
+            height = inner.height() * self._bars[n]
+            if height > 0.5:
+                p.setBrush(QBrush(gradient))
+                p.drawRoundedRect(QRectF(x, inner.bottom() - height, width, height), 1.5, 1.5)
+            cap_y = inner.bottom() - inner.height() * self._caps[n]
+            p.fillRect(QRectF(x, max(inner.top(), cap_y - 2), width, 1.5), QColor(style.TEXT))
+        p.end()
 
 
 class Led(QWidget):

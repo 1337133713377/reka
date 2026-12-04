@@ -206,13 +206,13 @@ def stats_compact_html(s: Stats, routing: bool = True) -> str:
 # Le patchbay se dessine à droite des lignes de mixage : chaque port d'entrée est à la hauteur de la ligne
 # de son entrée (pas vertical `PATCH_ROW_H`, dont `PATCH_ROW_GAP` d'espace entre deux lignes), et les sorties
 # se répartissent sur la même hauteur. La largeur suit la fenêtre : les câbles s'allongent avec elle.
-PATCH_ROW_H = 72                               # pas vertical d'une entrée (ligne de mixage + espace)
+PATCH_ROW_H = 92                               # pas vertical d'une entrée (ligne de mixage + espace)
 PATCH_ROW_GAP = 8
 PATCH_HEAD_H = 28                              # bandeau des titres « ENTRÉES » / « SORTIES »
 PATCH_PORT_R = 7
 PATCH_PORT_PAD = 18                            # du bord gauche au centre d'un port d'entrée
-PATCH_LABEL_W = 170                            # place des noms de sortie, à droite des ports
-PATCH_MIN_WIDTH = 340
+PATCH_LABEL_W = 124                            # place des noms de sortie, à droite des ports
+PATCH_MIN_WIDTH = 220
 PATCH_OUT_GAP = 32                             # écart minimal entre deux ports de sortie
 PATCH_CABLE_TOLERANCE = 6.0
 PATCH_CABLE_MIN_BEND = 30.0                    # écart horizontal minimal des points de contrôle

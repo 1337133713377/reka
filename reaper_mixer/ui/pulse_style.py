@@ -52,15 +52,11 @@ def send_color(output: int, strip: int | None = None) -> str:
     return styles.accent(f"send{output}", strip)
 
 
-def meter_color(strip: int | None, master: bool = False) -> str:
-    return styles.accent("vu", styles.MASTER_SCOPE if master else strip)
-
-
 def strip_sheet(strip: int, master: bool = False, opacity: float = 1.0) -> str:
-    """Feuille de style d'une ligne d'entrée : les couleurs choisies pour ce canal (fader, Muet, nom, fond)."""
+    """Feuille de style d'une ligne d'entrée : les couleurs choisies pour ce canal (Muet, nom, fond). Le
+    fader, les VU-mètres et les pills d'effets sont ceux de la console : ils lisent leur couleur eux-mêmes."""
     scope = styles.MASTER_SCOPE if master else strip
-    fader = styles.accent("headphone" if master else "fader", scope)
-    parts = [f"QSlider::sub-page:horizontal {{ background: {fader}; }}"]
+    parts: list[str] = []
     name = styles.element_color("name", scope)
     if name:
         parts.append(f'QLabel[kind="title"] {{ color: {name}; }}')

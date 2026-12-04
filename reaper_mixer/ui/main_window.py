@@ -326,11 +326,8 @@ class MainWindow(QMainWindow):
         reaper.device_changed.connect(self._on_device)
         reaper.project_changed.connect(self._on_project)
         reaper.command_failed.connect(self.toast.show_message)
-        measurable = load is not None and load.can_measure and reaper.manages_fx
         for strip in self.strips:
-            strip.configure_effects(reaper.add_label, reaper.strip_hint(strip.index),
-                                    reaper.manages_fx, *self._chain_tooltips())
-            strip.set_fx_abilities(bool(getattr(reaper, "can_move_fx", False)), measurable)
+            self._configure_fx(strip.index, strip)
         if load is not None:
             load.changed.connect(self._on_load)
 
@@ -433,22 +430,48 @@ class MainWindow(QMainWindow):
                     "sur l'insert de la strip)")
         return ("Effets actifs — clic pour tout bypasser", "Effets en bypass — clic pour les réactiver")
 
+    def _fx_sections(self) -> list:
+        """(index de la strip, zone d'effets) à tenir à jour : chaque strip de la console et, s'il est
+        construit, les VST des lignes de l'écran Pulse (mêmes méthodes : set_track, set_latency…)."""
+        sections = [(strip.index, strip) for strip in self.strips]
+        if self.pulse is not None:
+            sections += self.pulse.fx_sections()
+        return sections
+
+    def _configure_fx(self, index: int, section) -> None:
+        """Textes et capacités de la zone d'effets selon le moteur (ajout, déplacement, mesure)."""
+        reaper, load = self._reaper, self._load
+        section.configure_effects(reaper.add_label, reaper.strip_hint(index), reaper.manages_fx,
+                                  *self._chain_tooltips())
+        measurable = load is not None and load.can_measure and reaper.manages_fx
+        section.set_fx_abilities(bool(getattr(reaper, "can_move_fx", False)), measurable)
+
+    def _sync_fx(self, index: int, section) -> None:
+        """Plugins, moteur joignable et latence d'une zone d'effets, d'après la piste de la strip."""
+        host, tracks = self._reaper, self._tracks
+        create = (host.kind != HOST_REAPER
+                  or bool(self._cfg.get("reaper", {}).get("manage_routing", True)))
+        track = tracks[index] if index < len(tracks) else None
+        section.set_track(track)
+        section.set_fx_hint(host.strip_hint(index))
+        section.set_reaper_available(self._reaper_ok and host.kind != HOST_NONE, track is not None or create)
+        section.set_latency(host.strip_latency_ms(index),
+                            [host.fx_latency_ms(index, i) for i in range(len(track.fx) if track is not None else 0)])
+
+    def setup_fx_sections(self, sections: list) -> None:
+        """Zones d'effets créées après coup (lignes de l'écran Pulse) : mêmes textes, plugins et charge
+        que les strips de la console."""
+        for index, section in sections:
+            self._configure_fx(index, section)
+            self._sync_fx(index, section)
+        self._show_fx_costs(sections)
+
     def _on_tracks(self, tracks: list) -> None:
         """tracks : la piste (REAPER) ou la chaîne d'effets (autres moteurs) de
         chaque strip ; None si aucune piste du projet n'écoute ses canaux."""
         self._tracks = list(tracks)
-        host = self._reaper
-        create = (host.kind != HOST_REAPER
-                  or bool(self._cfg.get("reaper", {}).get("manage_routing", True)))
-        for strip in self.strips:
-            track = tracks[strip.index] if strip.index < len(tracks) else None
-            strip.set_track(track)
-            strip.set_fx_hint(host.strip_hint(strip.index))
-            strip.set_reaper_available(self._reaper_ok and host.kind != HOST_NONE,
-                                       track is not None or create)
-            strip.set_latency(host.strip_latency_ms(strip.index),
-                              [host.fx_latency_ms(strip.index, i)
-                               for i in range(len(track.fx) if track is not None else 0)])
+        for index, section in self._fx_sections():
+            self._sync_fx(index, section)
         self._show_fx_costs()
         self.update_inserts()
         self._pulse_call("on_tracks", self._tracks)
@@ -851,11 +874,11 @@ class MainWindow(QMainWindow):
             self._load.stop()
             self.master.set_load(None)
 
-    def _show_fx_costs(self) -> None:
+    def _show_fx_costs(self, sections: list | None = None) -> None:
         cores = os.cpu_count() or 1
-        for strip in self.strips:
-            strip.set_fx_costs([format_cost(self._fx_costs[name], cores) if name in self._fx_costs
-                                else "" for name in strip.fx_names()])
+        for _index, section in self._fx_sections() if sections is None else sections:
+            section.set_fx_costs([format_cost(self._fx_costs[name], cores) if name in self._fx_costs
+                                  else "" for name in section.fx_names()])
 
     def measure_effect(self, index: int, fx_index: int) -> None:
         """Charge CPU d'un plugin, par différence : le moteur est mesuré avec le

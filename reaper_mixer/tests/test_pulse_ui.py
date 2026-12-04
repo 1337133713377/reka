@@ -114,16 +114,20 @@ def test_mute_button_reaches_the_engine(pulse, qapp):
     assert strip_of(vm, 1).mute is before
 
 
-def test_slider_sets_the_gain_and_engine_changes_move_the_slider(pulse, qapp):
+def test_fader_sets_the_gain_and_engine_changes_move_the_fader(pulse, qapp):
+    """Le fader de la ligne est celui de la console (glisser, molette, double-clic : 0 dB)."""
+    from ui.fader import Fader
+
     view, _window, vm = pulse
     controls = view.patch.rows[0].controls
-    controls.slider.setValue(pm.gain_to_slider(-12.0))
+    assert isinstance(controls.fader, Fader) and controls.fader.horizontal
+    controls.fader._user_set(-12.0)                                     # même chemin qu'un geste
     pump(qapp, 0.1)
     assert strip_of(vm, 0).gain == pytest.approx(-12.0, abs=0.2)
     vm.set_gain(0, -3.0)
     pump(qapp, 0.1)
-    assert pm.slider_to_gain(controls.slider.value()) == pytest.approx(-3.0, abs=0.2)
-    assert controls.db_label.text() == pm.format_db(-3.0)
+    assert controls.fader.value() == pytest.approx(-3.0, abs=0.2)
+    assert controls.value_label.text().startswith("-3.0<span")
 
 
 def test_engine_sync_does_not_send_commands_back(pulse, qapp):
@@ -167,9 +171,117 @@ def test_solo_mutes_the_others(pulse, qapp):
 def test_headphone_slider_drives_the_engine(pulse, qapp):
     view, _window, vm = pulse
     master = view.patch.master.controls
-    master.slider.setValue(pm.gain_to_slider(-9.0))
+    master.fader._user_set(-9.0)
     pump(qapp, 0.1)
     assert vm._headphone == pytest.approx(-9.0, abs=0.2)
+
+
+# --------------------------------------------------------------------------- #
+# Lignes façon Cantabile : VST, VU-mètre, égaliseur du casque
+# --------------------------------------------------------------------------- #
+def test_each_row_shows_its_vst_like_the_console(pulse, qapp):
+    """Les VST de chaque entrée sont dans sa ligne, à côté du volume : les mêmes que dans la console."""
+    view, window, _vm = pulse
+    for row, strip in zip(view.patch.rows, window.strips):
+        assert row.fx is not None and row.fx.isVisible()
+        assert row.fx.fx_names() == strip.fx_names()
+    assert view.patch.rows[0].fx.fx_names()                                 # démo : des plugins sur le micro
+    window._reaper.set_fx_enabled(0, 0, False)                              # bypass venu de REAPER
+    pump(qapp, 0.3)
+    assert view.patch.rows[0].fx.fx_list._pills[0]._enabled is False
+    window._reaper.set_fx_enabled(0, 0, True)
+    pump(qapp, 0.3)
+    assert view.patch.rows[0].fx.fx_list._pills[0]._enabled is True
+
+
+def test_vst_actions_in_a_row_reach_reka(pulse, qapp, monkeypatch):
+    view, window, _vm = pulse
+    calls = []
+    monkeypatch.setattr(window, "add_effect", lambda i: calls.append(("add", i)))
+    monkeypatch.setattr(window, "_open_effect", lambda i, k: calls.append(("open", i, k)))
+    monkeypatch.setattr(window, "_remove_effect", lambda i, k: calls.append(("remove", i, k)))
+    monkeypatch.setattr(window, "move_effect", lambda *args: calls.append(("move", *args)))
+    monkeypatch.setattr(window, "measure_effect", lambda i, k: calls.append(("measure", i, k)))
+    row = view.patch.rows[2].fx
+    row.addRequested.emit()
+    row.openRequested.emit(1)
+    row.removeRequested.emit(0)
+    row.measureRequested.emit(0)
+    row.moveRequested.emit(0, 1, 0, True)                                  # pill du micro copiée ici
+    assert calls == [("add", 2), ("open", 2, 1), ("remove", 2, 0), ("measure", 2, 0),
+                     ("move", 0, 1, 2, 0, True)]
+    view.patch.rows[0].fx.bypassRequested.emit(0, False)
+    pump(qapp, 0.3)
+    assert window._tracks[0].fx[0].enabled is False
+    assert any("en bypass" in line for line in view.log_model.lines())
+    view.patch.rows[0].fx.bypassRequested.emit(0, True)
+    view.patch.rows[0].fx.chainToggled.emit(False)
+    pump(qapp, 0.3)
+    assert window._tracks[0].fx_enabled is False
+    view.patch.rows[0].fx.chainToggled.emit(True)
+
+
+def test_rows_follow_the_effects_engine(qapp, pulse_cfg):
+    """FL Studio : mêmes textes que la console dans les lignes ; Voicemeeter seul : pas de VST à afficher."""
+    import main
+    from core.demo import DemoProcesses, DemoVoicemeeter
+    from ui.main_window import MainWindow
+
+    for kind in ("flstudio", "none"):
+        session = dict(pulse_cfg)
+        session["effects"] = {"host": kind}
+        processes = DemoProcesses()
+        host = main.demo_host(session, kind, processes)
+        window = MainWindow(cfg=session, vm=DemoVoicemeeter(session), reaper=host,
+                            processes=processes, persist=False)
+        window.resize(1500, 900)
+        window.show()
+        host.start()
+        pump(qapp, 0.2)
+        rows = window.pulse.patch.rows
+        if kind == "none":
+            assert not any(row.fx.isVisible() for row in rows)
+        else:
+            assert all(row.fx.isVisible() for row in rows)
+            assert rows[2].fx.fx_list._add_label == window.strips[2].fx_list._add_label == "+ Ouvrir FL Studio"
+        window.close()
+
+
+def test_rows_have_the_console_vu_meter(pulse, qapp):
+    """Le VU-mètre stéréo de la console, couché sous le fader, suit le son de l'entrée."""
+    from ui.fader import FADER_MIN_DB
+    from ui.vu_meter import VuMeter
+
+    view, _window, _vm = pulse
+    pump(qapp, 0.6)
+    meters = [row.controls.vu for row in view.patch.rows]
+    assert all(isinstance(vu, VuMeter) and vu.orientation() == Qt.Orientation.Horizontal for vu in meters)
+    assert any(max(vu._shown) > FADER_MIN_DB for vu in meters)           # démo : du son sur les entrées
+
+
+def test_headphone_row_shows_the_animated_equalizer(pulse, qapp):
+    from ui import styles
+
+    view, window, _vm = pulse
+    visualizer = view.patch.master.visualizer
+    assert view.patch.master.fx is None and visualizer is not None
+    pump(qapp, 0.4)
+    assert visualizer.isVisible() and visualizer.running()
+    assert any(bar > 0 for bar in visualizer.bars())                        # il danse au niveau du casque
+    window.set_view(interfaces.CONSOLE)                                     # écran caché : plus d'animation
+    pump(qapp, 0.1)
+    assert not visualizer.running()
+    window.set_view(interfaces.PULSE)
+    before = styles.ANIMATIONS
+    try:
+        window._cfg["ui"]["animations"] = "off"
+        window.apply_appearance()
+        assert not visualizer.isVisible() and not visualizer.running()
+    finally:
+        window._cfg["ui"]["animations"] = before
+        window.apply_appearance()
+    pump(qapp, 0.1)
+    assert visualizer.isVisible() and visualizer.running()
 
 
 def test_mute_all_button(pulse, qapp):
@@ -658,8 +770,11 @@ def test_side_column_can_be_hidden_from_the_settings(pulse, qapp):
     view.settings.log_check.setChecked(True)
     view.settings.effects_check.setChecked(False)
     pump(qapp, 0.05)
-    assert view.patch.log_card.isVisible() and not view.patch.fx_card.isVisible()
+    assert view.patch.log_card.isVisible()
+    assert not any(row.fx.isVisible() for row in view.patch.rows)             # VST des lignes masqués
     view.settings.effects_check.setChecked(True)
+    pump(qapp, 0.05)
+    assert all(row.fx.isVisible() for row in view.patch.rows)
 
 
 # --------------------------------------------------------------------------- #
@@ -721,9 +836,13 @@ def test_custom_colours_of_the_console_are_used_in_pulse(pulse, qapp):
         assert patch._cable_color(2, outputs[0], False).name() != "#ff8800"   # les autres gardent le thème
         assert patch._cable_color(2, outputs[1], False).name() == "#3355ff"   # envoi coloré partout
         assert style.send_color(1, 4) == "#3355ff"
-        row = view.patch.rows[1].styleSheet()
-        assert "#11aa55" in row and "#dd22cc" in row and "#eeee00" in row
-        assert "#11aa55" not in view.patch.rows[0].styleSheet()
+        from ui import styles
+
+        row = view.patch.rows[1]
+        assert "#dd22cc" in row.styleSheet() and "#eeee00" in row.styleSheet()   # Muet et nom
+        assert styles.accent("fader", row.controls.fader.color_scope) == "#11aa55"  # fader de la console
+        assert styles.accent("fader", view.patch.rows[0].controls.fader.color_scope) != "#11aa55"
+        assert row.fx.fx_list.color_scope == 1 and row.controls.vu.color_scope == 1
         view.patch.select(0)
         pump(qapp, 0.05)
         assert "#ff8800" in view.patch.inspector._routes[0].styleSheet()

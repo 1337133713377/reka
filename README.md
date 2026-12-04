@@ -267,12 +267,13 @@ processeur. Pour le vrai 7.1 des jeux : *Paramètres son de Windows* → **Voice
 Au lancement, REKA te demande sur quel écran s'ouvrir : la **console REKA** habituelle, ou l'**écran Pulse** (repris de VoiceConnector). Tout tient sur une seule page, avec le style de REKA : même thème, mêmes couleurs, même fond.
 
 <p align="center">
-  <img src="docs/ecran-pulse.png" alt="L'écran Pulse : entrées reliées aux sorties par des câbles, effets par entrée, journal des actions" width="100%">
+  <img src="docs/ecran-pulse.png" alt="L'écran Pulse : une ligne par entrée avec ses VST, son fader et son VU-mètre, reliée aux sorties par des câbles" width="100%">
 </p>
 
-- **Routing** : chaque entrée (volume, Muet, Solo) est reliée par un câble à ses sorties, Monitor, Mic Out, Discord et Obs. Glisse le rond d'une entrée vers une sortie pour l'y envoyer, clique sur un câble pour le couper. Trait plein : sortie physique (A), tirets : sortie virtuelle (B).
-- **Tes couleurs** : chaque câble et chaque bouton d'envoi a la couleur du knob correspondant dans la console ; fader, VU-mètre, Muet, nom et fond de chaque entrée reprennent les couleurs choisies dans **⚙ → Couleurs**.
-- **Effets par entrée** : la chaîne de plugins de chaque canal, avec ajout, bypass et filtre.
+- **Une ligne par entrée**, comme le style Cantabile de la console : nom, Muet et Solo, **ses VST** juste à côté (clic : ouvrir, clic droit : bypass ou supprimer, glisser : déplacer, « + » : ajouter), puis son **fader** et son **VU-mètre** stéréo. La ligne du casque montre l'égaliseur animé.
+- **Routing** : chaque entrée est reliée par un câble à ses sorties, Monitor, Mic Out, Discord et Obs. Glisse le rond d'une entrée vers une sortie pour l'y envoyer, clique sur un câble pour le couper. Trait plein : sortie physique (A), tirets : sortie virtuelle (B). Clique sur une ligne pour régler ses envois et sa position, à droite.
+- **Tes couleurs** : chaque câble et chaque bouton d'envoi a la couleur du knob correspondant dans la console ; fader, VU-mètre, badge FX, Muet, nom et fond de chaque entrée reprennent les couleurs choisies dans **⚙ → Couleurs**.
+- **Effets** : l'onglet du même nom liste toutes les chaînes de plugins, avec un filtre.
 - **Journal des actions** : tout ce que tu fais, avec l'heure.
 - **Presets** : enregistre l'état de la console et rappelle-le d'un clic. Aussi : **Tout couper**, **Redémarrer** le moteur audio et **Console REKA** pour revenir à la console.
 - **Réglages** : une page avec recherche (moteurs, noms des entrées, thème et couleurs, fond d'écran, opacité des panneaux…).

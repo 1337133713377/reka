@@ -8,8 +8,9 @@ autres entrées et rétablit leur état d'avant), les cartes compresseur / gate 
 
 Il remplace la console comme écran d'accueil : en-tête (logo, état, presets, redémarrage du moteur, « Tout
 couper », retour à la console) et trois onglets (Routing, Effets, Réglages) avec les chiffres du moment. Le
-Routing est le corps de l'écran : il fusionne l'ancien tableau de bord, le mixeur et la matrice (entrées à
-gauche, câbles au milieu, sorties à droite, effets et journal en colonne latérale). La console d'origine
+Routing est le corps de l'écran : il fusionne l'ancien tableau de bord, le mixeur et la matrice (une ligne
+par entrée à gauche, comme le style Cantabile de la console : nom, Muet, Solo, ses VST, son fader et son
+VU-mètre ; câbles au milieu, sorties à droite, journal en colonne latérale). La console d'origine
 n'est plus affichée : elle tourne en arrière-plan et pilote les moteurs ; ses réglages détaillés restent dans
 la fenêtre « Réglages ».
 
@@ -157,6 +158,14 @@ class PulseView(QWidget):
         style d'interface, image d'arrière-plan ou opacité des panneaux."""
         self._load_appearance()
         self.apply_theme()
+        self.refresh_animations()
+
+    def refresh_animations(self) -> None:
+        """L'égaliseur animé de la ligne du casque suit le réglage des animations (aucune : il se cache)."""
+        visualizer = self.patch.master.visualizer if self.patch.master is not None else None
+        if visualizer is not None:
+            visualizer.setVisible(visualizer.animated())
+            visualizer.refresh_animation()
 
     def panel_opacity(self) -> float:
         return self._opacity
@@ -331,6 +340,8 @@ class PulseView(QWidget):
             master_title="Casque")
         for panel in self._panels:
             panel.rebuild(self.ctx)
+        self._w.setup_fx_sections(self.patch.fx_sections())     # les VST des lignes, comme ceux de la console
+        self.refresh_animations()
         self._tab_buttons[pm.TAB_PATCH].setText(pm.main_tab_label(routing))
         self.restart_button.setVisible(self.can_restart())
         if pm.usable_tab(self._tab) != self._tab:
@@ -353,9 +364,13 @@ class PulseView(QWidget):
             panel.apply_levels(levels)
 
     def on_tracks(self, tracks: list) -> None:
+        """Effets de chaque entrée : l'onglet Effets. Les VST des lignes du Routing sont tenus à jour par
+        la fenêtre, avec ceux de la console (`fx_sections`)."""
         self._tracks = list(tracks)
-        for panel in (self.patch.effects, self.effects.panel):
-            panel.set_tracks(self._tracks, self.ctx.names, self._w._reaper_ok)
+        self.effects.panel.set_tracks(self._tracks, self.ctx.names, self._w._reaper_ok)
+
+    def fx_sections(self) -> list:
+        return self.patch.fx_sections()
 
     def on_project(self, path: str) -> None:
         host = self.host
@@ -367,8 +382,7 @@ class PulseView(QWidget):
             text = "Projet vierge" if path and is_blank_project(path) else (Path(path).stem if path else "…")
             tip = path or "(en attente de REAPER)"
         self._project = (text, tip)
-        for panel in (self.patch.effects, self.effects.panel):
-            panel.set_project(text, tip)
+        self.effects.panel.set_project(text, tip)
         self.settings.set_project(text, tip)
 
     def on_renamed(self, index: int, name: str) -> None:
@@ -655,12 +669,28 @@ class PulseView(QWidget):
         self.host.set_chain_enabled(index, enabled)
         self.log(f"{self._name(index)}  chaîne d'effets {'active' if enabled else 'en bypass'}")
 
+    def fx_chain(self, index: int, enabled: bool) -> None:
+        """Badge FX d'une ligne : toute la chaîne d'effets active ou en bypass."""
+        self.host.set_chain_enabled(index, enabled)
+        self.log(f"{self._name(index)}  chaîne d'effets {'active' if enabled else 'en bypass'}")
+
     def fx_open(self, index: int, fx_index: int) -> None:
         self._w._open_effect(index, fx_index)
         self.log(f"{self._name(index)}  plugin {fx_index + 1} : fenêtre")
 
+    def fx_bypass(self, index: int, fx_index: int, enabled: bool) -> None:
+        self.host.set_fx_enabled(index, fx_index, enabled)
+        self.log(f"{self._name(index)}  plugin {fx_index + 1} {'actif' if enabled else 'en bypass'}")
+
     def fx_remove(self, index: int, fx_index: int) -> None:
         self._w._remove_effect(index, fx_index)
+
+    def fx_measure(self, index: int, fx_index: int) -> None:
+        self._w.measure_effect(index, fx_index)
+
+    def fx_move(self, src_strip: int, src_fx: int, dst_strip: int, gap: int, copy: bool) -> None:
+        """Pill glissée vers une autre place (ou une autre entrée ; Ctrl : copie)."""
+        self._w.move_effect(src_strip, src_fx, dst_strip, gap, copy)
 
     def fx_add(self, index: int) -> None:
         if 0 <= index < len(self._w.strips):
