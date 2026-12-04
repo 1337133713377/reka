@@ -1023,7 +1023,6 @@ class MainWindow(QMainWindow):
             changed = True
         self.background.set_image(background_image_path(self._cfg),
                                   float(ui_cfg.get("background_darkness", DEFAULT_DARKNESS)))
-        self._pulse_call("apply_appearance")      # Pulse peint son propre fond
         app = QApplication.instance()
         if app is not None:
             styles.refresh(app, float(ui_cfg.get("panel_opacity", DEFAULT_PANEL_OPACITY)))
@@ -1032,6 +1031,7 @@ class MainWindow(QMainWindow):
             strip.apply_colors()
         self.master.apply_colors()
         self.master.apply_interface()
+        self._pulse_call("apply_appearance")      # l'écran Pulse prend le même thème, les mêmes couleurs
         self._update_media()
         self._update_load()
         if changed:
@@ -1071,8 +1071,8 @@ class MainWindow(QMainWindow):
         return self._view
 
     def set_view(self, view: str) -> None:
-        """Change d'écran (⚙ → Interface, bouton « Écran Pulse » du Master, Paramètres
-        de Pulse) et le retient."""
+        """Change d'écran (⚙ → Interface, bouton « Écran Pulse » du Master, Réglages ou
+        bouton « Console REKA » de Pulse) et le retient."""
         view = interfaces.choice(view, interfaces.VIEWS, interfaces.DEFAULT_VIEW)
         self._cfg.setdefault("ui", {})["view"] = view
         if view != self._view:

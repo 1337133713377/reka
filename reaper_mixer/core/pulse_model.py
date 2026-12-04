@@ -33,15 +33,15 @@ TAB_PATCH, TAB_FX, TAB_SETTINGS = "patch", "fx", "settings"
 # L'écran principal (Patchbay) réunit l'ancien tableau de bord, le mixeur et la matrice : les câbles,
 # le mixage de chaque entrée, les effets et le journal tiennent sur une seule page.
 TABS: tuple[tuple[str, str], ...] = (
-    (TAB_PATCH, "PATCHBAY"), (TAB_FX, "EFFETS"), (TAB_SETTINGS, "PARAMÈTRES"))
+    (TAB_PATCH, "Routing"), (TAB_FX, "Effets"), (TAB_SETTINGS, "Réglages"))
 TAB_IDS = tuple(tab for tab, _ in TABS)
 DEFAULT_TAB = TAB_PATCH
 
 
 def main_tab_label(routing: bool) -> str:
-    """Nom de l'onglet principal : « PATCHBAY » quand il y a des câbles à tirer, « CONSOLE » sinon
+    """Nom de l'onglet principal : « Routing » quand il y a des câbles à tirer, « Mixage » sinon
     (mode autonome : des entrées à mixer, pas de sorties)."""
-    return "PATCHBAY" if routing else "CONSOLE"
+    return "Routing" if routing else "Mixage"
 
 
 def tab_label(tab: str, routing: bool = True) -> str:
@@ -482,7 +482,7 @@ def strip_menu(name: str, mute: bool, solo: bool, routes: Sequence[tuple[str, bo
     if pan:
         items.append(item("Pan → centre", "pan:center"))
     if routing and routes:
-        items += [SEP, header("ROUTAGE")]
+        items += [SEP, header("Envoyer vers")]
         items += [item(f"→ {label}", f"route:{j}", checked=on) for j, (label, on) in enumerate(routes)]
         items.append(item("Couper tous les câbles", "cut_all", enabled=any(on for _, on in routes)))
     if rename:
@@ -531,9 +531,9 @@ class FxRow:
     def tags(self) -> tuple[str, ...]:
         tags = []
         if not self.enabled:
-            tags.append("BYPASS")
+            tags.append("coupé")
         if self.open:
-            tags.append("OUVERT")
+            tags.append("ouvert")
         if self.latency_ms is not None and self.latency_ms >= 0.05:
             tags.append(f"+{self.latency_ms:.1f} ms")
         return tuple(tags)
@@ -579,38 +579,8 @@ def fx_signature(tracks: Sequence[Any]) -> tuple:
 
 
 # --------------------------------------------------------------------------- #
-# Paramètres : couleur d'accent et recherche
+# Paramètres : recherche
 # --------------------------------------------------------------------------- #
-@dataclass(frozen=True)
-class Accent:
-    """Une couleur d'accent de l'écran principal : le dégradé des onglets et des boutons actifs va de
-    `blue` à `teal` ; `soft` colore les câbles du bus B et le nom de l'application."""
-
-    key: str
-    name: str
-    blue: str
-    soft: str
-    teal: str
-
-
-ACCENTS: tuple[Accent, ...] = (
-    Accent("ocean", "Océan", "#1f7fb5", "#4aa3dc", "#2fc4d0"),        # les couleurs du logo
-    Accent("violet", "Violet", "#6a4fd8", "#9d8cf2", "#b062e8"),
-    Accent("emerald", "Émeraude", "#17805a", "#42bf8b", "#52c97a"),
-    Accent("sunset", "Coucher de soleil", "#c8431f", "#ee7a4a", "#e0822a"),
-    Accent("rose", "Rose", "#b02a73", "#e0609f", "#d4509a"),
-)
-DEFAULT_ACCENT = "violet"            # REKA Pulse : violet par défaut
-
-
-def accent_by_key(key: Any) -> Accent:
-    """L'accent de ce nom, ou celui d'origine (clé absente, inconnue ou abîmée dans la config)."""
-    for accent in ACCENTS:
-        if accent.key == key:
-            return accent
-    return next(accent for accent in ACCENTS if accent.key == DEFAULT_ACCENT)
-
-
 def _plain(text: Any) -> str:
     """Texte sans accents ni majuscules (« Écran » → « ecran ») pour comparer."""
     decomposed = unicodedata.normalize("NFD", str(text or ""))

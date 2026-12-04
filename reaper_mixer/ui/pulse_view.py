@@ -6,15 +6,16 @@ derrière : elle pilote les moteurs, et on y revient d'un clic (Paramètres → 
 droit). REKA n'a ni solo, ni compresseur / gate, ni mode autonome : le solo est géré ici (il coupe les
 autres entrées et rétablit leur état d'avant), les cartes compresseur / gate restent masquées.
 
-Il remplace la console comme écran d'accueil : en-tête (logo, état, presets, redémarrage du moteur,
-MUTE TOUT) et trois onglets (Patchbay, Effets, Paramètres) avec les chiffres du moment. Le PATCHBAY est le
-corps de l'écran : il fusionne l'ancien tableau de bord, le mixeur et la matrice (tranches à gauche, câbles
-au milieu, sorties à droite, effets et journal en colonne latérale). La console d'origine n'est plus affichée :
-elle tourne en arrière-plan et pilote les moteurs ; ses réglages détaillés restent dans la fenêtre
-« Réglages ».
+Il remplace la console comme écran d'accueil : en-tête (logo, état, presets, redémarrage du moteur, « Tout
+couper », retour à la console) et trois onglets (Routing, Effets, Réglages) avec les chiffres du moment. Le
+Routing est le corps de l'écran : il fusionne l'ancien tableau de bord, le mixeur et la matrice (entrées à
+gauche, câbles au milieu, sorties à droite, effets et journal en colonne latérale). La console d'origine
+n'est plus affichée : elle tourne en arrière-plan et pilote les moteurs ; ses réglages détaillés restent dans
+la fenêtre « Réglages ».
 
-L'écran peint lui-même son fond : image choisie par l'utilisateur (cadrée pour remplir, assombrie) ou
-dégradé bleu nuit. Les cartes sont translucides quand on baisse « l'opacité des panneaux ».
+L'écran a exactement l'apparence de la console : thème, couleurs choisies par élément, police, arrondis
+(`pulse_style`), et le même fond (image d'arrière-plan assombrie, ou fond du thème). Changer de thème ou de
+couleurs dans ⚙ recolore aussi l'écran Pulse ; les cartes suivent « l'opacité des panneaux ».
 
 La vue ne garde aucune logique de mixage : chaque action part vers le moteur (`vm`) ou vers la fenêtre
 principale (solo, muet global, effets), et l'état affiché vient des paramètres et niveaux que les moteurs
@@ -26,8 +27,8 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from PySide6.QtCore import QPoint, QPointF, QRectF, QTimer, QUrl, Qt
-from PySide6.QtGui import QColor, QDesktopServices, QLinearGradient, QPainter, QPixmap, QRadialGradient
+from PySide6.QtCore import QPoint, QPointF, QTimer, QUrl, Qt
+from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPixmap
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
                                QPushButton, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
 
@@ -37,7 +38,7 @@ from core.voicemeeter_ctrl import MixerLevels, MixerParams
 from core.effects import HOST_NONE
 from core.process_manager import is_blank_project
 from core.voicemeeter_ctrl import DEFAULT_ROUTING
-from ui import interfaces
+from ui import decor, interfaces, styles
 from ui import pulse_pages as pages
 from ui import pulse_settings
 from ui import pulse_style as style
@@ -49,8 +50,7 @@ LOG_REFRESH_MS = 60            # le journal se redessine au plus tous les 60 ms
 LOGO_HEIGHT = 38
 STATUS_TEXT_WIDTH = 220        # au-delà, le texte d'état est raccourci (la bulle d'aide garde tout)
 IMAGE_MAX_SIDE = 2560          # une image plus grande est réduite une fois pour toutes (redessin plus rapide)
-TOP_SHADE_HEIGHT = 170         # voile sombre sous l'en-tête d'une image : le texte reste lisible
-TAGLINE = "CONSOLE DE MIXAGE TOUT-EN-UN"
+TAGLINE = "Console de mixage tout-en-un"
 
 
 def _logo_file() -> str:
@@ -110,7 +110,7 @@ class PulseView(QWidget):
             self.stack.addWidget(page)
         root.addWidget(self.stack, 1)
         self._panels: list[pages.Page] = [self.patch, self.effects, self.settings]
-        self.apply_accent()
+        self.apply_theme()
         self.apply_layout()
 
         saved = self._section().get("tab")
@@ -153,34 +153,26 @@ class PulseView(QWidget):
         return changed
 
     def apply_appearance(self) -> None:
-        """Appelée quand le fond ou l'opacité changent (réglages de l'écran ou fenêtre « Réglages »)."""
-        if self._load_appearance():
-            sheet = style.stylesheet(self._opacity)
-            for widget in self._skinned:
-                widget.setStyleSheet(sheet)
-        self.update()
+        """Appelée par la fenêtre quand l'apparence de REKA change : thème, couleurs par élément, police,
+        style d'interface, image d'arrière-plan ou opacité des panneaux."""
+        self._load_appearance()
+        self.apply_theme()
 
-    # ----------------------------------------------------- accent et affichage
-    def accent_key(self) -> str:
-        return pm.accent_by_key(self._section().get("accent")).key
+    def panel_opacity(self) -> float:
+        return self._opacity
 
-    def apply_accent(self) -> None:
-        """Pose la couleur d'accent de la config sur tous les écrans (feuilles de style, logo, câbles)."""
-        style.set_accent(self._section().get("accent", pm.DEFAULT_ACCENT))
+    # ------------------------------------------------------- thème et affichage
+    def apply_theme(self) -> None:
+        """Les couleurs de la console REKA en cours sur tout l'écran : feuilles de style, couleurs choisies
+        par canal (fader, VU, Muet, envois…), widgets peints à la main."""
         sheet = style.stylesheet(self._opacity)
         for widget in self._skinned:
             widget.setStyleSheet(sheet)
-        self.brand_label.setText(style.brand_html())
+        for panel in self._panels:
+            panel.refresh_colors(self._opacity)
         for widget in self.findChildren(QWidget):      # les widgets peints à la main relisent les couleurs
             widget.update()
         self.update()
-
-    def set_accent(self, key: str) -> None:
-        accent = pm.accent_by_key(key)
-        self._section()["accent"] = accent.key
-        self._w._save_config()
-        self.apply_accent()
-        self.log(f"Couleur d'accent : {accent.name}")
 
     def layout_flag(self, key: str) -> bool:
         """« show_effects » ou « show_log » : colonne latérale du patchbay (affichée par défaut)."""
@@ -220,35 +212,16 @@ class PulseView(QWidget):
         super().resizeEvent(event)
 
     def paintEvent(self, _event) -> None:  # noqa: N802
+        """Le fond de la console REKA : l'image d'arrière-plan assombrie, ou celui du thème."""
         painter = QPainter(self)
-        width, height = self.width(), self.height()
-        painter.fillRect(self.rect(), QColor(style.BG))
+        painter.fillRect(self.rect(), QColor(styles.BG_WINDOW))
         cover = self._cover()
         if cover is not None:
             pixmap, x, y = cover
             painter.drawPixmap(QPointF(x, y), pixmap)
-            shade = QColor(style.BG)
-            shade.setAlphaF(self._darkness)
-            painter.fillRect(self.rect(), shade)
-            top = QLinearGradient(0.0, 0.0, 0.0, float(TOP_SHADE_HEIGHT))
-            strong = QColor(style.BG)
-            strong.setAlphaF(0.55)
-            clear = QColor(style.BG)
-            clear.setAlphaF(0.0)
-            top.setColorAt(0.0, strong)
-            top.setColorAt(1.0, clear)
-            painter.fillRect(QRectF(0.0, 0.0, float(width), float(TOP_SHADE_HEIGHT)), top)
+            painter.fillRect(self.rect(), styles.color(styles.BG_BLACK, self._darkness))
             return
-        # Sans image : deux halos très doux (bleu en haut à gauche, turquoise en bas à droite)
-        for (cx, cy), color, alpha in (((0.12, 0.0), style.BLUE, 0.22), ((0.95, 1.0), style.TEAL, 0.10)):
-            halo = QRadialGradient(QPointF(width * cx, height * cy), max(width, height) * 0.75)
-            tint = QColor(color)
-            tint.setAlphaF(alpha)
-            none = QColor(color)
-            none.setAlphaF(0.0)
-            halo.setColorAt(0.0, tint)
-            halo.setColorAt(1.0, none)
-            painter.fillRect(self.rect(), halo)
+        decor.paint_background(painter, self.width(), self.height())
 
     def _build_header(self) -> QWidget:
         header = self._skin(QWidget())
@@ -267,10 +240,9 @@ class PulseView(QWidget):
             top.addWidget(picture)
         brand = QVBoxLayout()
         brand.setSpacing(0)
-        self.brand_label = pages.make_label(style.brand_html(), kind="brand")
-        self.brand_label.setTextFormat(Qt.TextFormat.RichText)
+        self.brand_label = pages.make_label(config.APP_NAME, kind="brand")
         brand.addWidget(self.brand_label)
-        brand.addWidget(pages.make_label(TAGLINE, kind="caption"))
+        brand.addWidget(pages.make_label(TAGLINE, kind="tagline"))
         top.addLayout(brand)
         top.addStretch(1)
 
@@ -284,17 +256,21 @@ class PulseView(QWidget):
         pill_row.addWidget(self.status_label)
         top.addWidget(pill)
         top.addSpacing(6)
-        self.presets_button = QPushButton("PRESETS  ▾")
+        self.presets_button = QPushButton("Presets  ▾")
         self.presets_button.setToolTip("Enregistrer l'état de la console, ou en rappeler un")
         self.presets_button.clicked.connect(lambda _checked=False: self.presets_menu())
-        self.restart_button = QPushButton("REDÉMARRER")
+        self.restart_button = QPushButton("Redémarrer")
         self.restart_button.setToolTip("Relance le moteur audio de Voicemeeter (en cas de craquements)")
         self.restart_button.clicked.connect(lambda _checked=False: self.restart_engine())
-        self.mute_all_button = QPushButton("MUTE TOUT")
-        self.mute_all_button.setProperty("kind", "red")
-        self.mute_all_button.setToolTip("Coupe (ou rétablit) toutes les entrées")
+        self.mute_all_button = QPushButton("Tout couper")
+        self.mute_all_button.setProperty("kind", "danger")
+        self.mute_all_button.setToolTip("Coupe toutes les entrées (un second clic les rétablit)")
         self.mute_all_button.clicked.connect(lambda _checked=False: self.mute_all())
-        for button in (self.presets_button, self.restart_button, self.mute_all_button):
+        self.console_button = QPushButton(f"Console {config.APP_NAME}")
+        self.console_button.setToolTip(f"Revenir à la console {config.APP_NAME} (strips, faders, Master)")
+        self.console_button.clicked.connect(lambda _checked=False: self.switch_view(interfaces.CONSOLE))
+        for button in (self.presets_button, self.restart_button, self.mute_all_button, self.console_button):
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
             top.addWidget(button)
         column.addLayout(top)
 
@@ -311,6 +287,7 @@ class PulseView(QWidget):
             button.setCheckable(True)
             button.setProperty("kind", "tab")
             button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
             button.clicked.connect(lambda _checked=False, tab=tab: self.show_tab(tab))
             self._tab_group.addButton(button)
             self._tab_buttons[tab] = button
@@ -350,8 +327,8 @@ class PulseView(QWidget):
             pan=True,
             dynamics=False,              # pas de compresseur / gate dans REKA
             fx=self.host.kind != HOST_NONE,
-            engine_title="VOICEMEETER",
-            master_title="CASQUE")
+            engine_title="Voicemeeter",
+            master_title="Casque")
         for panel in self._panels:
             panel.rebuild(self.ctx)
         self._tab_buttons[pm.TAB_PATCH].setText(pm.main_tab_label(routing))
@@ -419,7 +396,8 @@ class PulseView(QWidget):
                                      .replace("</b>", "</span>"))
         params = self._params
         all_muted = bool(params and params.strips and all(strip.mute for strip in params.strips))
-        self.mute_all_button.setText("RÉTABLIR" if all_muted else "MUTE TOUT")
+        self.mute_all_button.setText("Tout rétablir" if all_muted else "Tout couper")
+        pages.set_property(self.mute_all_button, "active", all_muted)
 
     # ------------------------------------------------------------------ onglets
     def current_tab(self) -> str:
@@ -525,7 +503,7 @@ class PulseView(QWidget):
         self._pre_solo = {}
         for index in range(count):
             self._vm.set_mute(index, mute)
-        self.log("MUTE TOUT" if mute else "Tout rétabli")
+        self.log("Tout coupé" if mute else "Tout rétabli")
         self.refresh_solos()
 
     def restart_engine(self) -> None:
@@ -537,7 +515,7 @@ class PulseView(QWidget):
             self.log("Redémarrage du moteur indisponible dans ce mode")
 
     def open_settings(self, section: str | None = None) -> None:
-        """Ouvre l'onglet PARAMÈTRES (sur une catégorie si on la donne)."""
+        """Ouvre l'onglet Réglages (sur une catégorie si on la donne)."""
         self.show_tab(pm.TAB_SETTINGS)
         if section:
             self.settings.show_section(section)
@@ -601,6 +579,9 @@ class PulseView(QWidget):
     def ui_value(self, key: str, default=None):
         return self._cfg.get("ui", {}).get(key, default)
 
+    def ui_config(self) -> dict:
+        return self._cfg.setdefault("ui", {})
+
     def set_wallpaper(self, source: str) -> bool:
         """Choisit une image de fond : copiée dans %APPDATA%/REKA, appliquée tout de suite.
         Au premier fond, les panneaux deviennent un peu translucides pour qu'on voie l'image."""
@@ -619,7 +600,7 @@ class PulseView(QWidget):
         if first and wallpaper.clamp_opacity(ui.get("panel_opacity", 1.0)) >= 0.95:
             ui["panel_opacity"] = wallpaper.GLASS_OPACITY
         self._w._save_config()
-        self.apply_appearance()
+        self._w.apply_appearance()           # la console aussi : même image, même opacité
         self.settings.refresh_appearance()
         self.log("Fond d'écran changé")
         return True
@@ -628,7 +609,7 @@ class PulseView(QWidget):
         wallpaper.remove_files()
         self._cfg.setdefault("ui", {})["background_image"] = ""
         self._w._save_config()
-        self.apply_appearance()
+        self._w.apply_appearance()
         self.settings.refresh_appearance()
         self.log("Fond d'écran retiré")
 
@@ -636,7 +617,7 @@ class PulseView(QWidget):
         """« background_darkness » ou « panel_opacity » : s'applique en direct, s'enregistre au relâchement
         du curseur (`save`) pour ne pas écrire la config à chaque pixel."""
         self._cfg.setdefault("ui", {})[key] = float(value)
-        self.apply_appearance()
+        self._w.apply_appearance()           # la console aussi : même image, même opacité
         if save:
             self._w._save_config()
 
@@ -714,13 +695,13 @@ class PulseView(QWidget):
             else "Enregistrer l'état de la console (gains, muets, câbles…) pour le rappeler plus tard")
 
     def presets_menu(self) -> None:
-        """Menu du bouton PRESETS : rappeler, enregistrer l'état actuel, supprimer."""
+        """Menu du bouton Presets : rappeler, enregistrer l'état actuel, supprimer."""
         names = self.presets.names()
-        items = [pm.header("RAPPELER")]
+        items = [pm.header("Rappeler")]
         items += [pm.item(name, f"load:{name}") for name in names]
         items += [pm.SEP, pm.item("Enregistrer l'état actuel…", "save")]
         if names:
-            items += [pm.SEP, pm.header("SUPPRIMER")]
+            items += [pm.SEP, pm.header("Supprimer")]
             items += [pm.item(f"✕   {name}", f"delete:{name}") for name in names]
         key = pw.run_menu(self, items, self.presets_button.mapToGlobal(QPoint(0, self.presets_button.height() + 4)))
         if not key:
@@ -845,19 +826,19 @@ class PulseView(QWidget):
 
     def contextMenuEvent(self, event) -> None:  # noqa: N802
         can_restart = callable(getattr(self._vm, "restart_engine", None))
-        items = [pm.header(f"{config.APP_NAME} PULSE"),
+        items = [pm.header(f"{config.APP_NAME} Pulse"),
                  pm.item("Actualiser", "refresh"),
-                 pm.item("Paramètres", "settings"),
+                 pm.item("Réglages", "settings"),
                  pm.item(f"Console {config.APP_NAME}", "console"),
                  pm.item("Redémarrer le moteur audio", "restart", enabled=can_restart),
-                 pm.item("MUTE TOUT", "mute_all"),
+                 pm.item("Tout couper", "mute_all"),
                  pm.SEP,
                  pm.item("Copier le journal", "copy_log"),
                  pm.item("Vider le journal", "clear_log"),
                  pm.SEP,
-                 pm.header("ALLER À")]
+                 pm.header("Aller à")]
         for tab, _label in pm.TABS:
-            items.append(pm.item(pm.tab_label(tab, self.ctx.routing).capitalize(), f"tab:{tab}",
+            items.append(pm.item(pm.tab_label(tab, self.ctx.routing), f"tab:{tab}",
                                  checked=tab == self._tab))
         key = pw.run_menu(self, items, event.globalPos())
         event.accept()

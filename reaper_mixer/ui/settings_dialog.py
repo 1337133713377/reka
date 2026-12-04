@@ -778,8 +778,8 @@ class SettingsDialog(QDialog):
         self.ask_view.setChecked(bool(ui_cfg.get("ask_view_on_start", False)))
         self.ask_view.toggled.connect(lambda on: ui_cfg.__setitem__("ask_view_on_start", bool(on)))
         box.addWidget(self.ask_view)
-        box.addWidget(_hint("Les styles, thèmes et couleurs ci-dessous habillent la console REKA ; "
-                            "l'écran Pulse a son accent et son fond dans ses propres Paramètres."))
+        box.addWidget(_hint("Le thème, les couleurs (Apparence, Couleurs) et le fond d'écran "
+                            "habillent les deux écrans : la console REKA et l'écran Pulse."))
         return group
 
     def set_view(self, key: str) -> None:
