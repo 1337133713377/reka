@@ -377,6 +377,77 @@ class PulseLog:
 
 
 # --------------------------------------------------------------------------- #
+# Journal : logo REKA animé au lancement
+# --------------------------------------------------------------------------- #
+# Le logo en ASCII se dessine de gauche à droite, un reflet le traverse, puis une onde (le trait de pouls du
+# logo) défile dessous pendant que la devise s'écrit. Chaque image est une suite de lignes, chaque ligne une
+# suite de segments (texte, rôle) : la vue donne une couleur du thème à chaque rôle.
+LOGO = (
+    " ___  ___  _  __   _   ",
+    "| _ \\| __|| |/ /  /_\\  ",
+    "|   /| _| | ' <  / _ \\ ",
+    "|_|_\\|___||_|\\_\\/_/ \\_\\",
+)
+LOGO_WIDTH = max(len(line) for line in LOGO)
+LOGO_WAVE = "_,.-'`'-.,"                       # motif de l'onde, répété
+LOGO_FRAME_MS = 45
+LOGO_STEP = 2                                  # colonnes révélées (ou lettres écrites) par image
+LOGO_SHINE = 3                                 # largeur du reflet
+ROLE_LOGO, ROLE_SHINE, ROLE_WAVE, ROLE_TAGLINE = "logo", "shine", "wave", "tagline"
+
+Segment = tuple[str, str]
+LogoLine = tuple[Segment, ...]
+LogoFrame = tuple[LogoLine, ...]
+
+
+def _segments(text: str, role_at: Callable[[int], str]) -> LogoLine:
+    """Découpe `text` en segments de même rôle (`role_at(colonne)`)."""
+    segments: list[list[str]] = []
+    for column, char in enumerate(text):
+        role = role_at(column)
+        if segments and segments[-1][1] == role:
+            segments[-1][0] += char
+        else:
+            segments.append([char, role])
+    return tuple((chunk, role) for chunk, role in segments)
+
+
+def logo_wave(shift: int = 0, width: int = LOGO_WIDTH) -> str:
+    """L'onde sous le logo, décalée de `shift` colonnes (elle défile vers la gauche)."""
+    pattern = LOGO_WAVE * (width // len(LOGO_WAVE) + 2)
+    start = shift % len(LOGO_WAVE)
+    return pattern[start:start + width]
+
+
+def _frame(logo_role: Callable[[int], str], columns: int = LOGO_WIDTH, wave: str = "",
+           tagline: str = "") -> LogoFrame:
+    lines = [_segments(line[:columns].rstrip(), logo_role) for line in LOGO]
+    lines.append(((wave, ROLE_WAVE),) if wave else ())
+    lines.append(((tagline, ROLE_TAGLINE),) if tagline else ())
+    return tuple(lines)
+
+
+def logo_final(tagline: str) -> LogoFrame:
+    """L'image qui reste dans le journal : le logo, l'onde et la devise."""
+    return _frame(lambda _column: ROLE_LOGO, wave=logo_wave(0), tagline=tagline)
+
+
+def logo_frames(tagline: str) -> list[LogoFrame]:
+    """Toutes les images de l'animation, la dernière étant `logo_final` (≈ 2 s à `LOGO_FRAME_MS`)."""
+    frames: list[LogoFrame] = []
+    for columns in range(LOGO_STEP, LOGO_WIDTH + LOGO_STEP, LOGO_STEP):          # 1. le logo se dessine
+        edge = columns - LOGO_STEP
+        frames.append(_frame(lambda c, edge=edge: ROLE_SHINE if c >= edge else ROLE_LOGO, columns))
+    for start in range(-LOGO_SHINE, LOGO_WIDTH + 1, LOGO_STEP):                  # 2. un reflet le traverse
+        frames.append(_frame(lambda c, start=start: ROLE_SHINE if start <= c < start + LOGO_SHINE else ROLE_LOGO,
+                             wave=logo_wave(len(frames))))
+    for typed in range(LOGO_STEP, len(tagline) + LOGO_STEP, LOGO_STEP):          # 3. la devise s'écrit
+        frames.append(_frame(lambda _c: ROLE_LOGO, wave=logo_wave(len(frames)), tagline=tagline[:typed]))
+    frames.append(logo_final(tagline))
+    return frames
+
+
+# --------------------------------------------------------------------------- #
 # Presets
 # --------------------------------------------------------------------------- #
 PRESET_NAME_MAX = 40

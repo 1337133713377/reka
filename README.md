@@ -274,7 +274,7 @@ Au lancement, REKA te demande sur quel écran s'ouvrir : la **console REKA** hab
 - **Routing** : chaque entrée est reliée par un câble à ses sorties, Monitor, Mic Out, Discord et Obs. Glisse le rond d'une entrée vers une sortie pour l'y envoyer, clique sur un câble pour le couper. Trait plein : sortie physique (A), tirets : sortie virtuelle (B). Clique sur une ligne pour régler ses envois et sa position, à droite.
 - **Tes couleurs** : chaque câble et chaque bouton d'envoi a la couleur du knob correspondant dans la console ; fader, VU-mètre, badge FX, Muet, nom et fond de chaque entrée reprennent les couleurs choisies dans **⚙ → Couleurs**.
 - **Effets** : l'onglet du même nom liste toutes les chaînes de plugins, avec un filtre.
-- **Journal des actions** : tout ce que tu fais, avec l'heure.
+- **Journal des actions** : tout ce que tu fais, avec l'heure. Au lancement, le logo REKA s'y dessine en ASCII, avec une petite animation.
 - **Presets** : enregistre l'état de la console et rappelle-le d'un clic. Aussi : **Tout couper**, **Redémarrer** le moteur audio et **Console REKA** pour revenir à la console.
 - **Réglages** : une page avec recherche (moteurs, noms des entrées, thème et couleurs, fond d'écran, opacité des panneaux…).
 
