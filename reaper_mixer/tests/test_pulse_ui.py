@@ -285,6 +285,75 @@ def test_headphone_row_shows_the_animated_equalizer(pulse, qapp):
     assert visualizer.isVisible() and visualizer.running()
 
 
+def test_rows_show_the_spectrum_of_each_entry(pulse, qapp):
+    """Le même analyseur de spectre que la console, entre les VST et le volume de chaque ligne : réglage
+    commun aux deux écrans, analyse arrêtée quand la fenêtre est cachée."""
+    from core.effects import SPECTRUM_FLOOR_DB
+    from ui.main_window import PULSE_MIN_SIZE
+    from ui.pulse_pages import SPECTRUM_EXTRA_WIDTH
+
+    view, window, _vm = pulse
+    host = window._reaper
+    rows = view.patch.rows
+    assert not any(row.spectrum_shown() for row in rows) and not host._spectrum_timer.isActive()
+    check = view.settings.spectrum_check
+    assert check.isEnabled() and not check.isChecked()          # la démo (REAPER simulé) a un analyseur
+    try:
+        check.setChecked(True)
+        assert window._cfg["ui"]["spectrum"] and view.extra_width() == SPECTRUM_EXTRA_WIDTH
+        pump(qapp, 0.05)
+        assert all(row.spectrum_shown() and row.spectrum_section.isVisible() for row in rows)
+        assert view.patch.master.spectrum is None                # le casque garde son égaliseur animé
+        assert all(row.fx.x() < row.spectrum_section.x() < row.controls.fader.mapTo(row, QPoint()).x()
+                   for row in rows)
+        assert window.minimumWidth() == min(PULSE_MIN_SIZE[0] + SPECTRUM_EXTRA_WIDTH,
+                                            window._screen_area().width())
+        assert all(strip.spectrum_shown() for strip in window.strips)   # la console aussi (même réglage)
+        assert host._spectrum_timer.isActive()
+        assert _wait_for(qapp, lambda: max(rows[0].spectrum.bands()) > -60)
+        assert max(rows[0].spectrum.bands()) > max(window.strips[0].spectrum.bands())   # seul l'écran affiché
+        assert max(rows[5].spectrum.bands()) <= SPECTRUM_FLOOR_DB      # entrée sans son : à plat
+        window.hide()                                                  # fenêtre cachée : plus d'analyse
+        assert not host._spectrum_timer.isActive()
+        window.show()
+        assert host._spectrum_timer.isActive()
+        view.rebuild()                                                 # « Actualiser » : les spectres restent
+        assert all(row.spectrum_shown() for row in view.patch.rows)
+    finally:
+        check.setChecked(False)
+    assert not any(row.spectrum_shown() for row in view.patch.rows) and not host._spectrum_timer.isActive()
+    assert view.extra_width() == 0
+
+
+def test_spectrum_option_needs_an_engine_that_analyses(qapp, pulse_cfg):
+    from core.app_volume import DemoAppVolumes
+    from core.demo import DemoProcesses, DemoVoicemeeter
+    from core.effects import NoEffects
+    from ui.main_window import MainWindow
+
+    pulse_cfg["ui"]["spectrum"] = True
+    window = MainWindow(cfg=pulse_cfg, vm=DemoVoicemeeter(pulse_cfg), reaper=NoEffects(pulse_cfg),
+                        processes=DemoProcesses(), persist=False, apps=DemoAppVolumes())
+    try:
+        view = window.pulse
+        assert not view.settings.spectrum_check.isEnabled()
+        assert not any(row.spectrum_shown() for row in view.patch.rows) and view.extra_width() == 0
+    finally:
+        window.close()
+
+
+def _wait_for(app, predicate, timeout=5.0):
+    import time
+
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        app.processEvents()
+        if predicate():
+            return True
+        time.sleep(0.01)
+    return predicate()
+
+
 def test_mute_all_button(pulse, qapp):
     view, window, vm = pulse
     view.mute_all()

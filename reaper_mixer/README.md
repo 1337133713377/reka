@@ -239,6 +239,25 @@ petit cube rouge.
 
 Le mode choisi est retenu pour chaque strip. Double-clic = retour au neutre.
 
+## Analyseur de spectre
+
+⚙ → **Interface** → *Spectre* : sous chaque Intellipan (ou à côté du fader quand les strips
+sont en lignes), le son de la strip après ses effets, des graves (à gauche) aux aigus, en
+barres qui retombent doucement avec un chapeau sur les crêtes (FFT de 2048 points, 24 bandes
+de 30 Hz à 16 kHz). Il ne change rien au son et ne travaille que quand la fenêtre est
+affichée. Sur l'écran Pulse, il prend place dans chaque ligne, entre les VST et le volume
+(même réglage, aussi dans **Réglages** → *Affichage* de Pulse). Il marche avec deux moteurs
+d'effets :
+
+- **REKA (intégré)** : le moteur calcule lui-même le spectre de chaque strip.
+- **REAPER** : REKA installe l'effet JSFX « REKA Spectrum » (`Effects/REKA` de REAPER) et le
+  place **en dernier** sur la piste de chaque strip, après tous ses effets. Il laisse passer le
+  son tel quel, sans latence, et n'apparaît pas dans la liste des effets de REKA. Il est retiré
+  quand l'analyseur s'éteint et avant l'enregistrement du projet à la fermeture. Si la chaîne
+  d'une strip est en bypass (badge FX), sa strip n'est plus analysée.
+
+Avec FL Studio, Equalizer APO ou sans moteur d'effets, la case est grisée.
+
 ## Volume par application
 
 Sur les strips virtuelles (Appels, Bureau, Autres 2 — les entrées « Voicemeeter Input »,
@@ -289,7 +308,8 @@ Au premier lancement (après le choix des moteurs), REKA demande l'écran princi
     de la console : clic = fenêtre, clic droit = bypass / supprimer / mesurer, glisser =
     déplacer ou copier, « + » = ajouter, badge FX = toute la chaîne), puis le fader et le
     VU-mètre stéréo couchés. La ligne du casque montre l'égaliseur animé (il suit le réglage
-    des animations).
+    des animations). Avec l'**analyseur de spectre** (voir plus haut), chaque ligne montre
+    aussi le spectre de l'entrée, entre ses VST et son volume.
   - **Routing** : les entrées à gauche, les sorties à droite (Monitor, Mic Out, Discord, Obs),
     reliées par des câbles. Tirer un câble envoie l'entrée, cliquer
     dessus le coupe ; trait plein = bus A, tirets = bus B, pointillés ambre = entrée
@@ -381,6 +401,9 @@ Les canaux sont ceux de l'insert Voicemeeter (entrée de la piste REAPER). Modif
   directement l'API de REAPER (ajout d'un plugin par son nom, suppression, bypass,
   ouverture des interfaces, ouverture de projet, sauvegarde). L'OSC natif de REAPER ne
   sait pas faire tout ça et demanderait un réglage manuel.
+- Analyseur de spectre avec REAPER : l'effet `assets/reka_spectrum.jsfx` est copié dans
+  `Effects\REKA` de REAPER ; le pont l'ajoute en dernier sur les pistes des strips et écrit
+  les bandes dans `spectrum.txt` (~15 fois par seconde), via la mémoire partagée de REAPER.
 - Le pont est chargé par un bloc ajouté en tête de `Scripts\__startup.lua` de REAPER. Ce
   bloc ne fait rien quand tu lances REAPER toi-même : il ne s'active que si REAPER est
   lancé par REKA.

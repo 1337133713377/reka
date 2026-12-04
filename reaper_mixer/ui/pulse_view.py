@@ -346,6 +346,7 @@ class PulseView(QWidget):
             master_title="Casque")
         for panel in self._panels:
             panel.rebuild(self.ctx)
+        self.patch.set_spectrum(self._w.spectrum_wanted())     # le spectre de chaque ligne, comme la console
         self._w.setup_fx_sections(self.patch.fx_sections())     # les VST des lignes, comme ceux de la console
         self.refresh_animations()
         self._tab_buttons[pm.TAB_PATCH].setText(pm.main_tab_label(routing))
@@ -377,6 +378,24 @@ class PulseView(QWidget):
 
     def fx_sections(self) -> list:
         return self.patch.fx_sections()
+
+    def show_spectrum(self, on: bool) -> None:
+        """Analyseur de spectre de chaque ligne (⚙ → Interface → Spectre, ou les réglages de Pulse)."""
+        self.patch.set_spectrum(on)
+
+    def on_spectrum(self, bands: list) -> None:
+        self.patch.apply_spectrum(bands)
+
+    def extra_width(self) -> int:
+        """Largeur que les spectres ajoutent à la taille minimale de la fenêtre."""
+        return pages.SPECTRUM_EXTRA_WIDTH if self.patch.spectrum_shown() else 0
+
+    def has_spectrum(self) -> bool:
+        """Le moteur d'effets sait analyser le son (REAPER ou moteur REKA)."""
+        return bool(getattr(self.host, "has_spectrum", False))
+
+    def spectrum_enabled(self) -> bool:
+        return bool(self._cfg.get("ui", {}).get("spectrum", False))
 
     def on_project(self, path: str) -> None:
         host = self.host

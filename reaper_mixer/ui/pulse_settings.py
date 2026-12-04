@@ -327,6 +327,17 @@ class SettingsPage(pages.Page):
         self._row(section, card, box, "VST dans chaque entrée",
                   "Les plugins de chaque entrée, à côté de son volume (comme le style Cantabile de la console).",
                   self.effects_check, "effets plugins vst ligne colonne")
+        self.spectrum_check = QCheckBox("Affiché")
+        self.spectrum_check.setChecked(self._ctl.spectrum_enabled())
+        self.spectrum_check.setEnabled(self._ctl.has_spectrum())
+        self.spectrum_check.toggled.connect(lambda on: self._ctl.set_ui_option("spectrum", bool(on)))
+        self._row(section, card, box, "Spectre de chaque entrée",
+                  "Le son de l'entrée après ses VST, des graves aux aigus, à côté de son volume. Le même "
+                  "réglage que dans la console (avec REAPER, via l'effet « REKA Spectrum » que REKA installe)."
+                  if self._ctl.has_spectrum() else
+                  "Il lit le son dans REAPER ou dans le moteur d'effets REKA : choisis l'un d'eux "
+                  "(Réglages avancés → Général → Effets) pour l'activer.",
+                  self.spectrum_check, "spectre analyseur fréquences graves aigus visualiseur fft")
         self.log_check = QCheckBox("Affiché")
         self.log_check.setChecked(self._ctl.layout_flag("show_log"))
         self.log_check.toggled.connect(lambda on: self._ctl.set_layout_flag("show_log", bool(on)))

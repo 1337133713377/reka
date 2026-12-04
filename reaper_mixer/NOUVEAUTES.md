@@ -18,6 +18,12 @@ effets, REAPER, FL Studio ou Equalizer APO. REKA se met ensuite à jour toute se
   la ligne du casque montre l'**égaliseur animé**. Au lancement, le **logo REKA en ASCII** s'anime
   en tête du journal.
   `REKA.exe --view pulse` saute la question.
+- **Analyseur de spectre sur chaque strip** (de retour) : le son de chaque entrée, après ses
+  effets, des graves aux aigus, en barres qui retombent doucement. ⚙ → Interface → Spectre.
+  Avec **REAPER**, un petit effet « REKA Spectrum » se place en dernier sur la piste de chaque
+  strip (invisible dans REKA, le son passe tel quel) ; avec le moteur **REKA (intégré)**, c'est
+  lui qui calcule. Sur l'**écran Pulse**, le spectre s'affiche dans chaque ligne, entre les VST
+  et le volume. Il se met en pause quand la fenêtre est réduite.
 - **Styles d'interface** : nouvel onglet ⚙ → Interface. Toute la console change de forme, pas
   seulement de couleur : **Cantabile** (gris plats, angles nets, canaux en lignes façon rack),
   **Lecteur 2000** (métal en relief, afficheurs LCD verts, boutons chromés, égaliseur animé dans

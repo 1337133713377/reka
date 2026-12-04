@@ -33,6 +33,7 @@ from ui import pulse_style as style
 from ui import pulse_widgets as pw
 from ui import styles
 from ui.fader import Fader, format_db
+from ui.spectrum import SpectrumView
 from ui.strip_widget import VU_BAR_WIDTH, VU_GAP, FxSection
 from ui.vu_meter import ClipLed, VuMeter
 
@@ -43,6 +44,8 @@ ROW_H = pm.PATCH_ROW_H - pm.PATCH_ROW_GAP     # hauteur d'une ligne de mixage : 
 ROW_HEAD_WIDTH = 104           # nom, Muet et Solo
 ROW_FX_WIDTH = 182             # VST de l'entrée (ou égaliseur animé du casque)
 ROW_VALUE_WIDTH = 58           # « -12.0 dB »
+ROW_SPECTRUM_WIDTH = 132       # analyseur de spectre de l'entrée (⚙ → Interface → Spectre)
+SPECTRUM_EXTRA_WIDTH = ROW_SPECTRUM_WIDTH + 8   # ce qu'il ajoute à la largeur des lignes
 STRIPS_MIN_WIDTH = 536         # largeur des lignes de mixage (elles s'élargissent avec la fenêtre, jusqu'à…)
 STRIPS_MAX_WIDTH = 680         # … cette largeur à côté du patchbay,
 STRIPS_SOLO_WIDTH = 960        # … et celle-ci quand il n'y a pas de patchbay (mode autonome)
@@ -236,7 +239,8 @@ class _MasterCtl:
 class StripRow(QFrame):
     """Une entrée sur une ligne, comme dans le style Cantabile de la console : à gauche son nom, Muet et
     Solo ; au milieu ses VST (clic : ouvrir, clic droit : bypass / supprimer, glisser : déplacer, « + » :
-    ajouter) ; à droite son volume, fader et VU-mètre stéréo couchés. Sa hauteur est fixe (`ROW_H`) : le
+    ajouter) ; puis, si on l'a demandé, son analyseur de spectre (le son après ses VST, des graves aux
+    aigus) ; à droite son volume, fader et VU-mètre stéréo couchés. Sa hauteur est fixe (`ROW_H`) : le
     port du patchbay est pile à son milieu. Un clic sur la ligne la sélectionne (ses envois et sa position
     s'affichent sous le patchbay) ; le clic droit ouvre son menu.
 
@@ -253,6 +257,8 @@ class StripRow(QFrame):
         self.controls = StripControls(_MasterCtl(ctl) if master else ctl, index, (), routing=False, master=master)
         self.fx: FxSection | None = None
         self.visualizer: pw.SoundVisualizer | None = None
+        self.spectrum: SpectrumView | None = None
+        self.spectrum_section: QFrame | None = None
         row = QHBoxLayout(self)
         row.setContentsMargins(10, 5, 10, 5)
         row.setSpacing(8)
@@ -293,6 +299,17 @@ class StripRow(QFrame):
             self.fx.measureRequested.connect(lambda k: ctl.fx_measure(index, k))
             self.fx.moveRequested.connect(lambda strip, k, gap, copy: ctl.fx_move(strip, k, index, gap, copy))
             row.addWidget(self.fx)
+            # Analyseur de spectre (REAPER ou moteur REKA) : comme dans la console, sur demande
+            self.spectrum_section = QFrame()
+            self.spectrum_section.setObjectName("section")
+            self.spectrum_section.setFixedWidth(ROW_SPECTRUM_WIDTH)
+            spectrum_box = QVBoxLayout(self.spectrum_section)
+            spectrum_box.setContentsMargins(4, 4, 4, 4)
+            self.spectrum = SpectrumView()
+            self.spectrum.color_scope = index
+            spectrum_box.addWidget(self.spectrum)
+            self.spectrum_section.hide()
+            row.addWidget(self.spectrum_section)
 
         volume = QFrame()
         volume.setObjectName("section")
@@ -330,6 +347,17 @@ class StripRow(QFrame):
         """VST de l'entrée affichés (réglage « Affichage », et moteur qui gère des effets)."""
         if self.fx is not None:
             self.fx.setVisible(on)
+
+    def set_spectrum_visible(self, on: bool) -> None:
+        """Analyseur de spectre de l'entrée affiché ou caché (il retombe à plat quand il se cache)."""
+        if self.spectrum_section is None or self.spectrum is None:
+            return
+        if not on:
+            self.spectrum.reset()
+        self.spectrum_section.setVisible(on)
+
+    def spectrum_shown(self) -> bool:
+        return self.spectrum_section is not None and not self.spectrum_section.isHidden()
 
     def set_name(self, name: str) -> None:
         self.name_label.setText(pw.elide(name, ROW_HEAD_WIDTH, 12, True))
@@ -487,9 +515,11 @@ class PatchbayPage(Page):
         self._params: MixerParams | None = None
         self._selected = 0
         self._side_shown = (True, True)           # (VST des lignes, journal) : réglage « Affichage »
+        self._spectrum = False                    # analyseur de spectre dans chaque ligne
         self.rows: list[StripRow] = []
         self.master: StripRow | None = None
         self._left: QWidget | None = None
+        self._left_routing = True
 
         root = QHBoxLayout(self)
         root.setContentsMargins(PAGE_MARGIN, PAGE_MARGIN, PAGE_MARGIN, PAGE_MARGIN)
@@ -556,8 +586,6 @@ class PatchbayPage(Page):
         """La colonne des lignes de mixage. L'espacement et le titre sont calculés pour que la ligne `i`
         commence à `PATCH_HEAD_H + i × PATCH_ROW_H` : c'est là que le patchbay place son port."""
         left = QWidget()
-        left.setMinimumWidth(STRIPS_MIN_WIDTH if self._effects_shown() else STRIPS_MIN_WIDTH - ROW_FX_WIDTH)
-        left.setMaximumWidth(STRIPS_MAX_WIDTH if routing else STRIPS_SOLO_WIDTH)
         column = QVBoxLayout(left)
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(pm.PATCH_ROW_GAP)
@@ -578,8 +606,7 @@ class PatchbayPage(Page):
         self.master = StripRow(self._ctl, len(ctx.names), ctx.master_title, master=True)
         column.addWidget(self.master)
         column.addStretch(1)
-        for row in self.rows:
-            row.set_effects_visible(self._effects_shown())
+        self._left_routing = routing
         self.refresh_colors(self._ctl.panel_opacity())
         return left
 
@@ -611,12 +638,31 @@ class PatchbayPage(Page):
     def _effects_shown(self) -> bool:
         return self._side_shown[0] and self._ctx.fx
 
+    def set_spectrum(self, on: bool) -> None:
+        """Affiche (ou cache) l'analyseur de spectre de chaque ligne (⚙ → Interface → Spectre)."""
+        self._spectrum = bool(on)
+        self._update_side()
+
+    def spectrum_shown(self) -> bool:
+        return self._spectrum
+
+    def apply_spectrum(self, bands: list) -> None:
+        """Bandes de chaque entrée (None : entrée muette), venues du moteur d'effets."""
+        if not self._spectrum:
+            return
+        for row, strip_bands in zip(self.rows, bands):
+            if row.spectrum is not None:
+                row.spectrum.set_bands(strip_bands)
+
     def _update_side(self) -> None:
         shown = self._effects_shown()
         for row in self.rows:
             row.set_effects_visible(shown)
+            row.set_spectrum_visible(self._spectrum)
         if self._left is not None:
-            self._left.setMinimumWidth(STRIPS_MIN_WIDTH if shown else STRIPS_MIN_WIDTH - ROW_FX_WIDTH)
+            extra = SPECTRUM_EXTRA_WIDTH if self._spectrum else 0
+            self._left.setMinimumWidth((STRIPS_MIN_WIDTH if shown else STRIPS_MIN_WIDTH - ROW_FX_WIDTH) + extra)
+            self._left.setMaximumWidth((STRIPS_MAX_WIDTH if self._left_routing else STRIPS_SOLO_WIDTH) + extra)
         self.log_card.setVisible(self._side_shown[1])
 
     def fx_sections(self) -> list[tuple[int, FxSection]]:
