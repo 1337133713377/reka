@@ -236,7 +236,9 @@ def test_missing_plugin_is_kept_and_reported(qapp, host_factory, tmp_path):
     assert _wait(qapp, lambda: host.is_connected and host.strip_tracks[0].fx)
     fx = host.strip_tracks[0].fx[0]
     assert fx.display_name == "Absent (introuvable)" and not fx.enabled
-    assert any("Absent" in e for e in host.errors)
+    # Signal émis depuis le thread de l'hôte : il arrive dans la boucle Qt un peu après
+    # la connexion (sous Windows, la recherche des plugins installés prend du temps)
+    assert _wait(qapp, lambda: any("Absent" in e for e in host.errors))
     host.close(save_project=True)
     # Ses réglages ne sont pas perdus
     assert json.loads(chains.read_text())["strips"][0]["fx"][0]["state"]
