@@ -275,9 +275,9 @@ DEFAULT_VIEW = CONSOLE
 VIEW_DESCRIPTIONS = {
     CONSOLE: "Les strips de Voicemeeter côte à côte, faders, VU-mètres, effets et Master — "
              "l'interface REKA de toujours, avec ses styles et ses thèmes.",
-    PULSE: "Un seul écran : routing (entrées reliées aux sorties par des câbles), effets par "
-           "entrée, journal des actions, presets, « Tout couper » et redémarrage du moteur audio. "
-           "Mêmes thème, couleurs et fond que la console.",
+    PULSE: "Un seul écran : une ligne par entrée (ses VST, son fader et son VU-mètre, comme le "
+           "style Cantabile), reliée aux sorties par des câbles, journal des actions, presets, "
+           "« Tout couper » et redémarrage du moteur audio. Mêmes thème, couleurs et fond que la console.",
 }
 
 

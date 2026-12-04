@@ -601,7 +601,7 @@ class PulseButton(EngineButton):
 
     def set_shown(self, shown: bool) -> None:
         self._shown = shown
-        self.setToolTip("Passer à l'écran Pulse : patchbay, effets par entrée, presets et journal des actions")
+        self.setToolTip("Passer à l'écran Pulse : une ligne par entrée avec ses VST, câbles vers les sorties, presets et journal")
         self.update()
 
 
