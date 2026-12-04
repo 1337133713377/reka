@@ -24,6 +24,15 @@ effets, REAPER, FL Studio ou Equalizer APO. REKA se met ensuite à jour toute se
   strip (invisible dans REKA, le son passe tel quel) ; avec le moteur **REKA (intégré)**, c'est
   lui qui calcule. Sur l'**écran Pulse**, le spectre s'affiche dans chaque ligne, entre les VST
   et le volume. Il se met en pause quand la fenêtre est réduite.
+- **Assistant de premiers réglages** : au premier lancement, six étapes pour choisir son
+  micro (avec un VU-mètre pour vérifier qu'il capte), son casque, le nom des canaux, Discord,
+  son écran (console ou Pulse) et son style. Se relance depuis ⚙ → Général, ou Réglages →
+  Général sur l'écran Pulse.
+- **Éditeur de thèmes** : ⚙ → Apparence → *Créer un thème…* (ou Réglages → Apparence → *Mes
+  thèmes* sur Pulse). Quatre couleurs (fond, panneaux, accent, texte) dont REKA tire toute la
+  palette, la couleur des knobs, du fader, des VU…, le style des faders, avec un aperçu en
+  direct. Tes thèmes vont dans « Mes thèmes », habillent les deux écrans et s'échangent en
+  fichiers `.rekatheme`.
 - **Styles d'interface** : nouvel onglet ⚙ → Interface. Toute la console change de forme, pas
   seulement de couleur : **Cantabile** (gris plats, angles nets, canaux en lignes façon rack),
   **Lecteur 2000** (métal en relief, afficheurs LCD verts, boutons chromés, égaliseur animé dans

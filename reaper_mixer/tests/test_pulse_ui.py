@@ -354,6 +354,70 @@ def _wait_for(app, predicate, timeout=5.0):
     return predicate()
 
 
+def test_wizard_can_switch_to_pulse_and_back(pulse, qapp):
+    """L'assistant de premiers réglages propose l'écran (console ou Pulse) à sa dernière étape."""
+    from ui.wizard import FirstRunWizard
+
+    view, window, vm = pulse
+    wizard = FirstRunWizard(window._cfg, vm, window._reaper, window)
+    wizard.viewChanged.connect(window.set_view)
+    try:
+        wizard.go(5)
+        assert wizard.view_combo.currentData() == interfaces.PULSE
+        wizard.view_combo.setCurrentIndex(wizard.view_combo.findData(interfaces.CONSOLE))
+        assert window.view() == interfaces.CONSOLE and window._cfg["ui"]["view"] == interfaces.CONSOLE
+        wizard.view_combo.setCurrentIndex(wizard.view_combo.findData(interfaces.PULSE))
+        assert window.view() == interfaces.PULSE
+    finally:
+        wizard.done(0)
+
+
+def test_pulse_settings_open_the_wizard_and_the_theme_editor(pulse, qapp, monkeypatch):
+    from PySide6.QtCore import QTimer
+
+    from ui.settings_dialog import SettingsDialog
+    from ui.styles import USER_PREFIX
+    from ui.theme_editor import ThemeEditor
+    from ui.wizard import FirstRunWizard
+
+    view, window, _vm = pulse
+    opened = []
+    monkeypatch.setattr(FirstRunWizard, "exec", lambda self: opened.append(self) or 0)
+    view.open_wizard()
+    assert len(opened) == 1 and window._cfg["wizard_done"] is True
+
+    # « Créer un thème… » : réglages détaillés sur Apparence, puis l'éditeur ; le thème enregistré
+    # s'applique aux deux écrans
+    def save(editor) -> int:
+        editor.name_edit.setText("Mon Pulse")
+        return 1
+
+    monkeypatch.setattr(ThemeEditor, "exec", save)
+    closer = QTimer()
+    closer.setInterval(50)
+
+    def close_settings() -> None:
+        dialog = next((w for w in qapp.topLevelWidgets() if isinstance(w, SettingsDialog) and w.isVisible()), None)
+        if dialog is not None and window._cfg["ui"].get("custom_themes"):
+            closer.stop()
+            assert dialog.tabs.tabText(dialog.tabs.currentIndex()) == "Apparence"
+            dialog.done(0)
+
+    closer.timeout.connect(close_settings)
+    closer.start()
+    try:
+        view.create_theme()
+        themes = window._cfg["ui"]["custom_themes"]
+        assert [t["name"] for t in themes] == ["Mon Pulse"]
+        assert window._cfg["ui"]["theme"] == themes[0]["key"] and themes[0]["key"].startswith(USER_PREFIX)
+        assert "Mon Pulse" in view.settings.theme_label.text()          # Réglages de Pulse à jour
+    finally:
+        closer.stop()
+        window._cfg["ui"].pop("custom_themes", None)
+        window._cfg["ui"].pop("theme", None)
+        window.apply_appearance()
+
+
 def test_mute_all_button(pulse, qapp):
     view, window, vm = pulse
     view.mute_all()

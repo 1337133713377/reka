@@ -282,6 +282,13 @@ class SettingsPage(pages.Page):
         self._row(section, card, box, "Taille de la fenêtre", "Revient à la taille et à la position d'origine.",
                   _button("Taille compacte", self._ctl.reset_window), "reset position compacte")
 
+        card, box = self._card(section, "Assistant")
+        self._row(section, card, box, "Assistant de premiers réglages",
+                  "Micro (avec un VU-mètre pour vérifier), casque, noms des entrées, Discord, écran et style, "
+                  "en six étapes.",
+                  _button("Relancer…", self._ctl.open_wizard, "Rouvre l'assistant du premier lancement"),
+                  "assistant wizard premier lancement micro casque débuter aide")
+
         card, box = self._card(section, "Mises à jour")
         self.update_check = QCheckBox("Activé")
         self.update_check.setChecked(bool(self._ctl.get_option("update", "check_on_start", True)))
@@ -312,6 +319,11 @@ class SettingsPage(pages.Page):
                   self.theme_button, "thème couleur accent apparence sombre clair dracula nord")
         self.theme_label = pages.make_label("", kind="value")
         self._add(section, card, box, self.theme_label, "thème en cours")
+        self._row(section, card, box, "Mes thèmes",
+                  "Crée ton propre thème : quatre couleurs de base, celles des knobs, du fader et des VU, avec "
+                  "un aperçu en direct. Il habille les deux écrans et s'échange en fichier .rekatheme.",
+                  _button("Créer un thème…", self._ctl.create_theme, "Éditeur de thèmes"),
+                  "éditeur créer thème personnalisé rekatheme importer exporter")
         self._row(section, card, box, "Couleurs par élément",
                   "Knobs d'envoi (la couleur des câbles et des boutons Monitor, Mic Out…), fader, VU-mètres, "
                   "Muet, nom et fond de chaque canal : les mêmes que dans la console.",

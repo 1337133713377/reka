@@ -120,7 +120,7 @@ Coupe ton micro dans REKA : le **micro barré s'affiche dans Discord**, et l'inv
 | | Étape | Détail |
 |:-:|---|---|
 | **1** | **Installe les moteurs** | [Voicemeeter Potato](https://vb-audio.com/Voicemeeter/potato.htm) ou [Banana](https://vb-audio.com/Voicemeeter/banana.htm), et pour les effets [REAPER](https://www.reaper.fm/download.php) (ou FL Studio, ou Equalizer APO). |
-| **2** | **Lance REKA** | [Télécharge `REKA.exe`](https://github.com/1337133713377/reka/releases/latest/download/REKA.exe) et ouvre-le. Au premier lancement, tu choisis ton édition de Voicemeeter, ton moteur d'effets, puis ton écran : la **console REKA** ou l'**écran Pulse**. |
+| **2** | **Lance REKA** | [Télécharge `REKA.exe`](https://github.com/1337133713377/reka/releases/latest/download/REKA.exe) et ouvre-le. Au premier lancement, tu choisis ton édition de Voicemeeter, ton moteur d'effets, puis ton écran : la **console REKA** ou l'**écran Pulse**. Un **assistant** règle ensuite ton micro, ton casque et le nom de tes canaux. |
 | **3** | **Branche les effets** *(une seule fois, avec REAPER)* | ⚙ → **Ouvrir les préférences audio de REAPER** → *Audio system* : **ASIO** → pilote : **Voicemeeter Insert Virtual ASIO**. |
 
 > [!TIP]
@@ -378,6 +378,26 @@ Un clic dans ⚙ → **Apparence** et toute la console change : couleurs, faders
   <b>Pastel</b> (Sakura, Bonbon, Pêche) · <b>Éditeurs de code</b> (Nord, Gruvbox, Solarized, Tokyo Night,
   Catppuccin, Monokai, One Dark) · <b>Clairs</b> (Papier, Neige, Aube). Et un bouton « Thème au hasard ».</sub>
 </p>
+
+<table>
+<tr>
+<td valign="top">
+
+### Ton propre thème
+
+**⚙ → Apparence → Créer un thème…** (ou *Réglages → Apparence → Mes thèmes* sur l'écran Pulse) :
+
+- **Quatre couleurs de base** (fond, panneaux, accent, texte) : REKA en tire toute la palette. Un fond clair donne un thème clair.
+- La couleur des **knobs d'envoi**, du **fader**, des **VU-mètres**, du badge FX, du Muet… et le style des faders et des VU.
+- Un **aperçu en direct** sur une mini-console, et une alerte si un texte se lit mal.
+- Tes thèmes vont dans **Mes thèmes**, habillent les deux écrans et s'échangent en fichiers `.rekatheme`.
+
+</td>
+<td width="50%">
+<img src="docs/editeur-theme.png" alt="Éditeur de thèmes : couleurs de base, couleurs des éléments et aperçu en direct">
+</td>
+</tr>
+</table>
 
 <details>
 <summary><b>🖌️ Aller plus loin dans la personnalisation</b></summary>
