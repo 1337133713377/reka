@@ -12,6 +12,7 @@ from PySide6.QtTest import QTest  # noqa: E402
 
 from conftest import pump  # noqa: E402
 from core import pulse_model as pm  # noqa: E402
+from ui import interfaces  # noqa: E402
 from ui import pulse_settings  # noqa: E402
 from ui import pulse_widgets as pw  # noqa: E402
 
@@ -449,8 +450,8 @@ def test_reka_engine_has_presets_and_no_compressor(pulse, qapp):
     view, _window, _vm = pulse
     assert view.presets_button.isVisible()
     assert view.ctx.routing and not view.ctx.dynamics
-    assert view.patch.engine_title.text() == "VOICEMEETER"
-    assert view._tab_buttons[pm.TAB_PATCH].text() == "PATCHBAY"
+    assert view.patch.engine_title.text() == "Voicemeeter"
+    assert view._tab_buttons[pm.TAB_PATCH].text() == "Routing"
     view.patch.select(0)
     pump(qapp, 0.05)
     assert not view.patch.inspector.comp.group.isVisible()
@@ -548,7 +549,11 @@ def test_choosing_a_first_wallpaper_makes_panels_translucent(pulse, picture):
     assert window._cfg["ui"]["panel_opacity"] == pytest.approx(0.78)
     view.set_look("panel_opacity", 0.55)
     assert window._cfg["ui"]["panel_opacity"] == pytest.approx(0.55)
-    assert "rgba(16, 26, 46, 140)" in view.patch.styleSheet()        # cartes à 55 %
+    from ui import pulse_style as style
+    from ui import styles
+
+    card = style.rgba(styles.BG_COLUMN, 0.55 * styles.INTERFACE.panel_alpha)   # cartes à 55 %, comme la console
+    assert card in view.patch.styleSheet()
 
 
 def test_unreadable_image_is_refused_and_changes_nothing(pulse, tmp_path):
@@ -679,28 +684,60 @@ def test_settings_search_filters_cards_and_headings(pulse, qapp):
     assert page.tray_check.isVisible() and not page.empty_label.isVisible()
 
 
-def test_accent_swatch_recolours_the_whole_screen(pulse):
+def test_pulse_follows_the_reka_theme(pulse):
+    """Pas d'accent à part : l'écran Pulse prend le thème de la console (⚙ → Apparence)."""
+    from ui import pulse_style as style
+    from ui import styles
+
+    view, window, _vm = pulse
+    before = styles.current_theme()
+    try:
+        window._cfg["ui"]["theme"] = "orange"
+        window.apply_appearance()
+        assert style.ACCENT == styles.GREEN_NEON and style.BG == styles.BG_WINDOW
+        assert styles.GREEN_NEON in view.patch.styleSheet()
+        assert style.rgba(styles.BG_COLUMN, styles.INTERFACE.panel_alpha) in view.patch.styleSheet()
+        assert view.settings.theme_label.text().startswith("Thème en cours")
+    finally:
+        window._cfg["ui"]["theme"] = before
+        window.apply_appearance()
+    assert style.ACCENT == styles.GREEN_NEON
+
+
+def test_custom_colours_of_the_console_are_used_in_pulse(pulse, qapp):
+    """⚙ → Couleurs : la couleur d'un envoi colore ses câbles et son bouton, le fader, le Muet et le nom
+    d'une entrée sont les mêmes que dans la console."""
     from ui import pulse_style as style
 
     view, window, _vm = pulse
-    before = style.BLUE
+    window._cfg["ui"]["colors"] = {"send0@0": "#ff8800", "fader@1": "#11aa55", "mute@1": "#dd22cc",
+                                   "name@1": "#eeee00", "send1": "#3355ff"}
     try:
-        view.settings.accent_buttons["emerald"].click()
-        assert window._cfg["pulse"]["accent"] == "emerald"
-        assert style.BLUE == pm.accent_by_key("emerald").blue != before
-        assert pm.accent_by_key("emerald").teal in view.brand_label.text()
-        assert pm.accent_by_key("emerald").blue in view.patch.styleSheet()
-        assert view.settings.accent_buttons["emerald"].isChecked()
+        window.apply_appearance()
+        pump(qapp, 0.05)
+        patch = view.patch.patch
+        outputs = view.ctx.outputs
+        assert patch._cable_color(0, outputs[0], False).name() == "#ff8800"   # câble de l'entrée 1 → A1
+        assert patch._cable_color(2, outputs[0], False).name() != "#ff8800"   # les autres gardent le thème
+        assert patch._cable_color(2, outputs[1], False).name() == "#3355ff"   # envoi coloré partout
+        assert style.send_color(1, 4) == "#3355ff"
+        row = view.patch.rows[1].styleSheet()
+        assert "#11aa55" in row and "#dd22cc" in row and "#eeee00" in row
+        assert "#11aa55" not in view.patch.rows[0].styleSheet()
+        view.patch.select(0)
+        pump(qapp, 0.05)
+        assert "#ff8800" in view.patch.inspector._routes[0].styleSheet()
     finally:
-        view.set_accent(pm.DEFAULT_ACCENT)
-    assert style.BLUE == pm.accent_by_key(pm.DEFAULT_ACCENT).blue
+        window._cfg["ui"]["colors"] = {}
+        window.apply_appearance()
+    assert "#ff8800" not in view.patch.inspector._routes[0].styleSheet()
 
 
-def test_unknown_accent_in_the_config_falls_back(pulse):
+def test_console_button_goes_back_to_the_console(pulse, qapp):
     view, window, _vm = pulse
-    window._cfg["pulse"]["accent"] = "inconnu"
-    view.apply_accent()
-    assert view.accent_key() == pm.DEFAULT_ACCENT
+    view.console_button.click()
+    pump(qapp, 0.1)
+    assert window.view() == interfaces.CONSOLE
 
 
 def test_buffer_setting_is_saved_and_sent_to_the_engine(pulse):

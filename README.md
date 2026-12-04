@@ -262,21 +262,22 @@ processeur. Pour le vrai 7.1 des jeux : *Paramètres son de Windows* → **Voice
 
 <a id="pulse"></a>
 
-## 💜 Écran Pulse, au choix
+## 🔌 Écran Pulse, au choix
 
-Au lancement, REKA te demande sur quel écran s'ouvrir : la **console REKA** habituelle, ou l'**écran Pulse** (repris de VoiceConnector). Tout tient sur une seule page :
+Au lancement, REKA te demande sur quel écran s'ouvrir : la **console REKA** habituelle, ou l'**écran Pulse** (repris de VoiceConnector). Tout tient sur une seule page, avec le style de REKA : même thème, mêmes couleurs, même fond.
 
 <p align="center">
   <img src="docs/ecran-pulse.png" alt="L'écran Pulse : entrées reliées aux sorties par des câbles, effets par entrée, journal des actions" width="100%">
 </p>
 
-- **Patchbay** : chaque entrée (volume, M, S) est reliée par un câble à ses sorties, Monitor, Mic Out, Discord et Obs. Tire un câble pour envoyer, clique dessus pour le couper. Trait plein : bus A, tirets : bus B.
+- **Routing** : chaque entrée (volume, Muet, Solo) est reliée par un câble à ses sorties, Monitor, Mic Out, Discord et Obs. Glisse le rond d'une entrée vers une sortie pour l'y envoyer, clique sur un câble pour le couper. Trait plein : sortie physique (A), tirets : sortie virtuelle (B).
+- **Tes couleurs** : chaque câble et chaque bouton d'envoi a la couleur du knob correspondant dans la console ; fader, VU-mètre, Muet, nom et fond de chaque entrée reprennent les couleurs choisies dans **⚙ → Couleurs**.
 - **Effets par entrée** : la chaîne de plugins de chaque canal, avec ajout, bypass et filtre.
 - **Journal des actions** : tout ce que tu fais, avec l'heure.
-- **Presets** : enregistre l'état de la console et rappelle-le d'un clic. Aussi : **Mute tout** et **Redémarrer** le moteur audio.
-- **Paramètres** : une page avec recherche (moteurs, entrées, accent de couleur, fond d'écran, opacité des panneaux…).
+- **Presets** : enregistre l'état de la console et rappelle-le d'un clic. Aussi : **Tout couper**, **Redémarrer** le moteur audio et **Console REKA** pour revenir à la console.
+- **Réglages** : une page avec recherche (moteurs, noms des entrées, thème et couleurs, fond d'écran, opacité des panneaux…).
 
-Tu changes d'écran quand tu veux, dans les réglages : **⚙ → Interface → Écran principal** sur la console, **Paramètres → Écran principal** sur Pulse. Le bouton **Écran Pulse** du Master y mène aussi en un clic. La case *Me demander à chaque démarrage* (même endroit) décide si la question revient à chaque lancement. `REKA.exe --view pulse` (ou `console`) ouvre directement l'écran voulu.
+Tu changes d'écran quand tu veux, dans les réglages : **⚙ → Interface → Écran principal** sur la console, **Réglages → Écran principal** sur Pulse. Le bouton **Écran Pulse** du Master y mène aussi en un clic. La case *Me demander à chaque démarrage* (même endroit) décide si la question revient à chaque lancement. `REKA.exe --view pulse` (ou `console`) ouvre directement l'écran voulu.
 
 <br>
 

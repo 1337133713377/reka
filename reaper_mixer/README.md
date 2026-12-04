@@ -283,27 +283,31 @@ en cours dans le Master*.
 Au premier lancement (après le choix des moteurs), REKA demande l'écran principal :
 
 - **Console REKA** : les strips côte à côte et le Master, avec les styles et les thèmes.
-- **Écran Pulse** (repris de VoiceConnector) : tout sur une page, avec un accent violet.
-  - **Patchbay** : les entrées à gauche (volume, M, S), les sorties à droite (Monitor, Mic
-    Out, Discord, Obs), reliées par des câbles. Tirer un câble envoie l'entrée, cliquer
-    dessus le coupe ; trait plein = bus A, tirets = bus B, pointillés orange = entrée
-    virtuelle vers un bus B (risque de boucle).
+- **Écran Pulse** (repris de VoiceConnector) : tout sur une page, dans le style de REKA
+  (thème, couleurs personnalisées, police, arrondis et fond d'écran de la console).
+  - **Routing** : les entrées à gauche (volume, Muet, Solo), les sorties à droite (Monitor,
+    Mic Out, Discord, Obs), reliées par des câbles. Tirer un câble envoie l'entrée, cliquer
+    dessus le coupe ; trait plein = bus A, tirets = bus B, pointillés ambre = entrée
+    virtuelle vers un bus B (risque de boucle). Chaque câble a la couleur du knob d'envoi
+    de la console (⚙ → Couleurs, par canal ou pour toute la console) ; le fader, le VU, le
+    Muet, le nom et le fond de chaque entrée aussi.
   - **Effets par entrée** et **journal des actions** à droite.
-  - Barre **Entrée sélectionnée** en bas : pan et envois.
+  - Barre **Entrée sélectionnée** en bas : position (pan) et envois.
   - En haut : **Presets** (enregistrer / rappeler l'état de la console), **Redémarrer**
-    (le moteur audio de Voicemeeter) et **Mute tout**.
-  - **Paramètres** : une page avec recherche (moteurs, noms des entrées, accent, fond d'écran,
-    opacité, zone de notification…).
+    (le moteur audio de Voicemeeter), **Tout couper** et **Console REKA**.
+  - **Réglages** : une page avec recherche (moteurs, noms des entrées, thème et couleurs,
+    fond d'écran, opacité, zone de notification…). *Thème et couleurs* ouvre les onglets
+    Apparence et Couleurs de la console : un seul réglage pour les deux écrans.
 
 On change d'écran à chaud dans les réglages : ⚙ → **Interface** → *Écran principal* sur la
-console, **Paramètres** → *Écran principal* sur Pulse. La pill **Écran Pulse** du Master y
+console, **Réglages** → *Écran principal* sur Pulse. La pill **Écran Pulse** du Master y
 mène aussi en un clic. L'écran choisi est mémorisé (`ui.view` dans `config.json`).
 *Me demander à chaque démarrage* (dans la question ou dans ces deux réglages) repose la
 question à chaque lancement. `REKA.exe --view pulse` ou `--view console` saute la
 question.
 
 La console reste chargée derrière l'écran Pulse : les deux suivent le même Voicemeeter, en
-direct. Le solo (S) de Pulse coupe les autres entrées et rétablit leur état d'avant en
+direct. Le Solo de Pulse coupe les autres entrées et rétablit leur état d'avant en
 sortant. Pas de compresseur ni de gate dans REKA : Pulse ne les affiche pas.
 
 ## Personnaliser l'interface
@@ -470,7 +474,7 @@ reaper_mixer/
 │   ├── vst_scanner.py      liste des plugins (REAPER, cache, dossiers VST3)
 │   ├── engine_load.py      charge CPU / GPU / mémoire du moteur d'effets
 │   ├── media.py            musique en cours (contrôles média de Windows, WinRT)
-│   ├── pulse_model.py      écran Pulse : onglets, presets, journal, accents, géométrie des câbles
+│   ├── pulse_model.py      écran Pulse : onglets, presets, journal, géométrie des câbles
 │   ├── wallpaper.py        fond d'écran de Pulse (copie dans %APPDATA%\REKA)
 │   └── demo.py             moteurs simulés (--demo, --selftest)
 ├── ui/                     fenêtre, strips, master, knob/fader/VU dessinés, dialogues ;
