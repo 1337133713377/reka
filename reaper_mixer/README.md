@@ -308,19 +308,43 @@ Au premier lancement (après le choix des moteurs), REKA demande l'écran princi
     de la console : clic = fenêtre, clic droit = bypass / supprimer / mesurer, glisser =
     déplacer ou copier, « + » = ajouter, badge FX = toute la chaîne), puis le fader et le
     VU-mètre stéréo couchés. La ligne du casque montre l'égaliseur animé (il suit le réglage
-    des animations). Avec l'**analyseur de spectre** (voir plus haut), chaque ligne montre
-    aussi le spectre de l'entrée, entre ses VST et son volume.
+    des animations), avec ses pastilles **EQ** et **3D** (les mêmes que sous le knob Casque du
+    Master). Avec l'**analyseur de spectre** (voir plus haut), chaque ligne montre aussi le
+    spectre de l'entrée, entre ses VST et son volume.
   - **Routing** : les entrées à gauche, les sorties à droite (Monitor, Mic Out, Discord, Obs),
-    reliées par des câbles. Tirer un câble envoie l'entrée, cliquer
-    dessus le coupe ; trait plein = bus A, tirets = bus B, pointillés ambre = entrée
+    reliées par des câbles. Tirer un câble d'une entrée vers une sortie (ou l'inverse) envoie
+    l'entrée, cliquer dessus le coupe, la **molette** sur un câble règle son **niveau d'envoi**
+    (0,5 dB par cran, Potato) ; trait plein = bus A, tirets = bus B, pointillés ambre = entrée
     virtuelle vers un bus B (risque de boucle). Chaque câble a la couleur du knob d'envoi
-    de la console (⚙ → Couleurs, par canal ou pour toute la console) ; le fader, le VU, le
-    Muet, le nom et le fond de chaque entrée aussi.
-  - À droite : **Entrée sélectionnée** (envois et position de la ligne cliquée) et
+    de la console (⚙ → Couleurs, par canal ou pour toute la console) et s'épaissit avec son
+    niveau ; le fader, le VU, le Muet, le nom et le fond de chaque entrée aussi.
+  - **Câbles vivants** : quand une entrée a du son, un flux lumineux avance sur ses câbles,
+    de l'entrée vers la sortie, d'autant plus vite que le son est fort ; ses ports et les
+    sorties qu'elle atteint s'entourent d'un halo (une sortie s'allume avec l'entrée la plus
+    forte qui lui arrive, niveau d'envoi compris). Une entrée muette reste au repos. Le flux
+    suit ⚙ → Interface → *Animations* (réduites : plus lent ; aucune : halos seulement) et
+    s'arrête quand la fenêtre est réduite ou que tout est silencieux.
+  - À droite : **Entrée sélectionnée** (envois avec leur **curseur de niveau**, comme les knobs
+    de la console sur Potato, et l'**Intellipan** de la console : voix, position, effets ; le
+    mode choisi est le même dans les deux écrans) et
     **journal des actions** (au lancement, le logo REKA s'y dessine en ASCII : reflet, onde qui
     défile, devise ; l'image finale seulement si les animations sont coupées). L'onglet **Effets** liste toutes les chaînes, avec un filtre.
-  - En haut : **Presets** (enregistrer / rappeler l'état de la console), **Redémarrer**
-    (le moteur audio de Voicemeeter), **Tout couper** et **Console REKA**.
+  - En haut : **Annuler / Rétablir** (↶ ↷), **Presets** (enregistrer / rappeler l'état de la
+    console ; le bouton affiche le nom du preset quand la console est exactement dans son état,
+    et REKA demande avant d'en écraser un), **Redémarrer** (le moteur audio de Voicemeeter),
+    **Tout couper** et **Console REKA**. Sous ces boutons, comme dans le Master : la pill
+    **Mise à jour** quand une nouvelle version existe et les jauges **CPU / GPU** du moteur
+    d'effets.
+  - **Annuler / Rétablir** : chaque geste fait sur Pulse (gain, muet, solo, câble, niveau
+    d'envoi, Intellipan, casque, « Tout couper », couper tous les câbles, preset chargé) s'annule
+    avec **Ctrl+Z** et se rétablit avec **Ctrl+Y** (ou Ctrl+Maj+Z). Un fader glissé ou une
+    molette ne font qu'une étape. Ce qui change ailleurs (console REKA, Voicemeeter lui-même)
+    n'entre pas dans l'historique.
+  - **Clavier** (touche **?** ou **F1** pour l'aide) : ↑ ↓ choisissent l'entrée, **M** et **S**
+    son Muet et son Solo, ← → son gain (0,5 dB, Maj : 3 dB), **Ctrl+1 / 2 / 3** les onglets,
+    **Ctrl+S** enregistre un preset, **Alt+1…9** rappelle le preset n° 1…9 (ordre du menu),
+    **Ctrl+Maj+M** tout couper. Les raccourcis dorment quand la console est affichée, et ne
+    gênent pas la saisie dans un champ.
   - **Réglages** : une page avec recherche (moteurs, noms des entrées, thème et couleurs,
     fond d'écran, opacité, zone de notification…). *Thème et couleurs* ouvre les onglets
     Apparence et Couleurs de la console : un seul réglage pour les deux écrans.
@@ -334,7 +358,8 @@ question.
 
 La console reste chargée derrière l'écran Pulse : les deux suivent le même Voicemeeter, en
 direct. Le Solo de Pulse coupe les autres entrées et rétablit leur état d'avant en
-sortant. Pas de compresseur ni de gate dans REKA : Pulse ne les affiche pas.
+sortant (charger un preset met fin au solo). Pas de compresseur ni de gate dans REKA : Pulse
+ne les affiche pas.
 
 ## Personnaliser l'interface
 
@@ -503,7 +528,8 @@ reaper_mixer/
 │   ├── vst_scanner.py      liste des plugins (REAPER, cache, dossiers VST3)
 │   ├── engine_load.py      charge CPU / GPU / mémoire du moteur d'effets
 │   ├── media.py            musique en cours (contrôles média de Windows, WinRT)
-│   ├── pulse_model.py      écran Pulse : onglets, presets, journal, géométrie des câbles
+│   ├── pulse_model.py      écran Pulse : onglets, presets, journal, câbles (géométrie, flux),
+│   │                       niveaux d'envoi, Annuler / Rétablir, raccourcis
 │   ├── wallpaper.py        fond d'écran de Pulse (copie dans %APPDATA%\REKA)
 │   └── demo.py             moteurs simulés (--demo, --selftest)
 ├── ui/                     fenêtre, strips, master, knob/fader/VU dessinés, dialogues ;

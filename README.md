@@ -287,16 +287,19 @@ processeur. Pour le vrai 7.1 des jeux : *Paramètres son de Windows* → **Voice
 Au lancement, REKA te demande sur quel écran s'ouvrir : la **console REKA** habituelle, ou l'**écran Pulse** (repris de VoiceConnector). Tout tient sur une seule page, avec le style de REKA : même thème, mêmes couleurs, même fond.
 
 <p align="center">
-  <img src="docs/ecran-pulse.png" alt="L'écran Pulse : une ligne par entrée avec ses VST, son fader et son VU-mètre, reliée aux sorties par des câbles" width="100%">
+  <img src="docs/ecran-pulse.png" alt="L'écran Pulse : une ligne par entrée avec ses VST, son fader et son VU-mètre, reliée aux sorties par des câbles où circule le son ; à droite, les niveaux d'envoi et l'Intellipan de l'entrée sélectionnée" width="100%">
 </p>
 
-- **Une ligne par entrée**, comme le style Cantabile de la console : nom, Muet et Solo, **ses VST** juste à côté (clic : ouvrir, clic droit : bypass ou supprimer, glisser : déplacer, « + » : ajouter), puis son **fader** et son **VU-mètre** stéréo. La ligne du casque montre l'égaliseur animé.
+- **Une ligne par entrée**, comme le style Cantabile de la console : nom, Muet et Solo, **ses VST** juste à côté (clic : ouvrir, clic droit : bypass ou supprimer, glisser : déplacer, « + » : ajouter), puis son **fader** et son **VU-mètre** stéréo. La ligne du casque montre l'égaliseur animé et ses pastilles **EQ** et **3D**.
 - **Spectre** (Réglages → Affichage, ou ⚙ → Interface sur la console) : l'analyseur de spectre de chaque entrée s'ajoute à sa ligne, entre ses VST et son volume.
-- **Routing** : chaque entrée est reliée par un câble à ses sorties, Monitor, Mic Out, Discord et Obs. Glisse le rond d'une entrée vers une sortie pour l'y envoyer, clique sur un câble pour le couper. Trait plein : sortie physique (A), tirets : sortie virtuelle (B). Clique sur une ligne pour régler ses envois et sa position, à droite.
+- **Routing** : chaque entrée est reliée par un câble à ses sorties, Monitor, Mic Out, Discord et Obs. Glisse le rond d'une entrée vers une sortie (ou l'inverse) pour l'y envoyer, clique sur un câble pour le couper, **molette sur un câble** pour régler son niveau d'envoi. Trait plein : sortie physique (A), tirets : sortie virtuelle (B). Clique sur une ligne pour régler, à droite, ses envois avec leur **niveau** (comme les knobs de la console) et son **Intellipan**.
+- **Câbles vivants** : quand une entrée a du son, un flux lumineux avance sur ses câbles, plus vite quand le son est fort, et les sorties qu'elle atteint s'allument. Il suit le réglage des animations.
+- **Annuler / Rétablir** : <kbd>Ctrl</kbd>+<kbd>Z</kbd> et <kbd>Ctrl</kbd>+<kbd>Y</kbd> (ou ↶ ↷) pour tout geste : câble coupé, muet, gain, envoi, « Tout couper », preset chargé par erreur…
+- **Clavier** : <kbd>↑</kbd> <kbd>↓</kbd> pour l'entrée, <kbd>M</kbd> et <kbd>S</kbd> pour Muet et Solo, <kbd>←</kbd> <kbd>→</kbd> pour le gain, <kbd>Ctrl</kbd>+<kbd>1</kbd>/<kbd>2</kbd>/<kbd>3</kbd> pour les onglets, <kbd>Alt</kbd>+<kbd>1…9</kbd> pour les presets. <kbd>?</kbd> affiche la liste.
 - **Tes couleurs** : chaque câble et chaque bouton d'envoi a la couleur du knob correspondant dans la console ; fader, VU-mètre, badge FX, Muet, nom et fond de chaque entrée reprennent les couleurs choisies dans **⚙ → Couleurs**.
 - **Effets** : l'onglet du même nom liste toutes les chaînes de plugins, avec un filtre.
 - **Journal des actions** : tout ce que tu fais, avec l'heure. Au lancement, le logo REKA s'y dessine en ASCII, avec une petite animation.
-- **Presets** : enregistre l'état de la console et rappelle-le d'un clic. Aussi : **Tout couper**, **Redémarrer** le moteur audio et **Console REKA** pour revenir à la console.
+- **Presets** : enregistre l'état de la console et rappelle-le d'un clic ; le bouton affiche le preset en cours. Aussi : **Tout couper**, **Redémarrer** le moteur audio, **Console REKA** pour revenir à la console, et comme dans le Master les jauges **CPU / GPU** et la pill **Mise à jour**.
 - **Réglages** : une page avec recherche (moteurs, noms des entrées, thème et couleurs, fond d'écran, opacité des panneaux…).
 
 Tu changes d'écran quand tu veux, dans les réglages : **⚙ → Interface → Écran principal** sur la console, **Réglages → Écran principal** sur Pulse. Le bouton **Écran Pulse** du Master y mène aussi en un clic. La case *Me demander à chaque démarrage* (même endroit) décide si la question revient à chaque lancement. `REKA.exe --view pulse` (ou `console`) ouvre directement l'écran voulu.

@@ -119,6 +119,11 @@ QLabel[kind="caption"] {{ color: {DIM}; font-size: 11px; font-weight: 600; }}
 QLabel[kind="brand"] {{ color: {TEXT}; font-size: 20px; font-weight: 600; }}
 QLabel[kind="tagline"] {{ color: {DIM}; font-size: 11px; }}
 QLabel[kind="num"] {{ color: {TEXT}; font-size: 12px; font-weight: 600; }}
+QLabel[kind="num"][dim="true"] {{ color: {DISABLED}; }}
+QLabel[kind="kbd"] {{
+    color: {TEXT}; background: {TRACK}; border: 1px solid {LINE}; border-radius: {_r(5)};
+    padding: 2px 7px; font-family: {MONO_CSS}; font-size: 11px; font-weight: 600;
+}}
 QLabel[kind="stats"] {{ color: {DIM}; font-size: 11px; }}
 QLabel[kind="value"] {{ color: {TEXT}; font-size: 12px; font-weight: 600; }}
 QLabel[kind="preview"] {{
@@ -161,6 +166,9 @@ QPushButton[kind="send"]:checked {{ background: {ACCENT}; color: {ON_ACCENT}; bo
 QPushButton#muteButton, QPushButton#soloButton {{
     min-height: 24px; max-height: 24px; padding: 0 10px; font-size: 11px;
 }}
+
+/* ---- bouton Presets quand la console est dans l'état d'un preset ------------------------- */
+QPushButton[current="true"] {{ border-color: {ACCENT}; color: {ACCENT}; }}
 
 /* ---- « Tout couper » -------------------------------------------------------------------- */
 QPushButton[kind="danger"] {{ border-color: {DANGER}; }}

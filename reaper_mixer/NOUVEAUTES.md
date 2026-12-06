@@ -4,6 +4,24 @@ effets, REAPER, FL Studio ou Equalizer APO. REKA se met ensuite à jour toute se
 
 ## Prochaine version
 
+- **Écran Pulse, plus vivant et plus complet** :
+  - **Câbles vivants** : quand une entrée a du son, un flux lumineux avance sur ses câbles, de
+    l'entrée vers la sortie, plus vite quand le son est fort ; ses ports et les sorties qu'elle
+    atteint s'allument. Une entrée muette reste au repos. Le flux suit ⚙ → Interface →
+    Animations (réduites : plus lent ; aucune : halos seulement).
+  - **Niveaux d'envoi** (Voicemeeter Potato) : chaque envoi de l'entrée sélectionnée a son
+    curseur, comme les knobs de la console, et la **molette sur un câble** règle son niveau
+    (0,5 dB par cran). Les câbles s'épaississent avec leur niveau.
+  - **Annuler / Rétablir** (↶ ↷, Ctrl+Z, Ctrl+Y) : gains, muets, solos, câbles, envois,
+    Intellipan, casque, « Tout couper » et presets. Un câble coupé d'un clic de trop revient.
+  - **Raccourcis clavier** : ↑ ↓ pour l'entrée, M et S pour Muet et Solo, ← → pour le gain,
+    Ctrl+1/2/3 pour les onglets, Ctrl+S pour un preset, Alt+1…9 pour en rappeler un. La touche
+    « ? » les liste tous.
+  - **Comme la console** : l'**Intellipan** complet (voix, position, effets) dans l'entrée
+    sélectionnée, les pastilles **EQ** et **3D** sur la ligne du casque, les jauges **CPU / GPU**
+    et la pill **Mise à jour** en haut de l'écran.
+  - **Presets** : le bouton affiche le preset en cours, REKA demande avant d'en remplacer un,
+    et charger un preset met fin au solo. Un câble se tire aussi d'une sortie vers une entrée.
 - **Écran Pulse, au choix** : au lancement, REKA demande sur quel écran s'ouvrir, la console
   habituelle ou l'**écran Pulse**, repris de VoiceConnector. Une seule page : **routing**
   (entrées reliées à Monitor, Mic Out, Discord et Obs par des câbles à tirer ou couper),

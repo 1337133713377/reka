@@ -398,3 +398,194 @@ def test_logo_shine_crosses_the_logo_and_the_wave_scrolls():
 def test_logo_segments_group_roles():
     line = pm._segments("abcd", lambda c: "x" if c < 2 else "y")
     assert line == (("ab", "x"), ("cd", "y"))
+
+
+# ---------------------------------------------------------------- câbles vivants
+def test_activity_follows_the_level_in_db():
+    assert pm.activity(None) == 0.0 and pm.activity(float("nan")) == 0.0 and pm.activity("x") == 0.0
+    assert pm.activity(-100.0) == 0.0 and pm.activity(pm.ACTIVITY_FLOOR_DB) == 0.0
+    assert pm.activity(pm.ACTIVITY_TOP_DB) == 1.0 and pm.activity(12.0) == 1.0
+    middle = (pm.ACTIVITY_FLOOR_DB + pm.ACTIVITY_TOP_DB) / 2
+    assert pm.activity(middle) == pytest.approx(0.5)
+    assert pm.activity(-40) < pm.activity(-20) < pm.activity(-10)
+    assert pm.pair_activity(()) == 0.0 and pm.pair_activity(None) == 0.0
+    assert pm.pair_activity((-100.0, middle)) == pytest.approx(0.5)      # le canal le plus fort
+
+
+def test_activity_rises_at_once_and_falls_slowly():
+    assert pm.smooth_activity(0.1, 0.9) == 0.9                           # le son monte : tout de suite
+    assert pm.smooth_activity(0.9, 0.0) == pytest.approx(0.9 - pm.ACTIVITY_FALL)   # il retombe doucement
+    assert pm.smooth_activity(0.03, 0.0) == 0.0
+    assert pm.smooth_activity(0.0, 7.0) == 1.0
+
+
+def test_flow_moves_faster_when_louder_and_stops_in_silence():
+    assert pm.flow_speed(0.0) == 0.0 and pm.flow_speed(pm.ACTIVITY_EPSILON / 2) == 0.0
+    assert 0 < pm.flow_speed(0.2) < pm.flow_speed(0.8) <= pm.FLOW_SPEED_MAX
+    assert pm.flow_speed(1.0, factor=pm.FLOW_REDUCED_FACTOR) == pytest.approx(pm.FLOW_SPEED_MAX / 2)
+    assert pm.advance_flow(10.0, 0.0, 1.0) == 10.0                       # silence : le flux est arrêté
+    assert pm.advance_flow(10.0, 1.0, 0.5) == pytest.approx(10.0 + pm.FLOW_SPEED_MAX / 2)
+    assert pm.advance_flow(9_999.0, 1.0, 1.0) < 10_000.0                 # la phase reste bornée
+    assert pm.advance_flow(5.0, 1.0, -3.0) == 5.0
+    assert pm.flow_period(2.0) == (pm.FLOW_DASH + pm.FLOW_GAP) * 2.0
+    assert set(pm.FLOW_FRAME_MS) == {"on", "reduced"}                    # aucune animation : pas de flux
+
+
+def test_outputs_light_up_with_the_loudest_cable_that_reaches_them():
+    levels = [(-10.0, -12.0), (-30.0, -30.0), (-6.0, -6.0)]
+    routes = {(0, 0), (1, 0), (1, 1), (2, 2)}
+    out = pm.cables_activity(routes, muted={2}, levels=levels, outputs=4)
+    assert out[0] == pytest.approx(pm.activity(-10.0))                  # la plus forte des deux entrées
+    assert out[1] == pytest.approx(pm.activity(-30.0))
+    assert out[2] == 0.0 and out[3] == 0.0                               # entrée muette, sortie sans câble
+    quieter = pm.cables_activity(routes, (), levels, 4, sends={(0, 0): -24.0, (1, 0): 0.0})
+    assert quieter[0] == pytest.approx(pm.activity(-30.0))               # le niveau d'envoi compte
+    assert pm.cables_activity({(0, 9), (7, 0)}, (), levels, 2) == [0.0, 0.0]   # hors limites : ignorés
+    assert pm.cables_activity(routes, (), None, 3) == [0.0, 0.0, 0.0]
+
+
+def test_output_activity_from_the_console_params():
+    p = MixerParams((StripParams(0.0, False, (True, False), (-6.0, 0.0)),
+                     StripParams(0.0, True, (True, True), (0.0, 0.0))), 0.0)
+    levels = [(-12.0, -12.0), (-6.0, -6.0)]
+    assert pm.output_activity(p, levels, 2) == [pytest.approx(pm.activity(-18.0)), 0.0]
+    assert pm.output_activity(p, levels, 2, sends=False) == [pytest.approx(pm.activity(-12.0)), 0.0]
+    assert pm.output_activity(None, levels, 3) == [0.0, 0.0, 0.0]
+
+
+# ---------------------------------------------------------------- niveaux d'envoi
+def test_send_levels_steps_widths_and_text():
+    strip = StripParams(0.0, False, (True, True), (-6.0, 3.0))
+    assert pm.send_db(strip, 0) == -6.0 and pm.send_db(strip, 5) == 0.0 and pm.send_db(None, 0) == 0.0
+    assert pm.step_send(-6.0, 1) == -5.5 and pm.step_send(-6.2, -2) == -7.0
+    assert pm.step_send(11.8, 3) == 12.0 and pm.step_send(-59.0, -9) == -60.0
+    assert pm.cable_width(-60.0) == pytest.approx(pm.CABLE_WIDTH_MIN)
+    assert pm.cable_width(12.0) == pytest.approx(pm.CABLE_WIDTH_MAX)
+    assert pm.cable_width(-30.0) < pm.cable_width(0.0) < pm.cable_width(6.0)
+    assert pm.cable_width(None) == 3.0                                    # Banana : épaisseur d'origine
+    assert pm.format_send(0) == "+0.0 dB" and pm.format_send(-6.5) == "−6.5 dB" and pm.format_send(-80) == "−∞"
+    p = MixerParams((strip, StripParams(0.0, False, (False, True), (0.0, -12.0))), 0.0)
+    assert pm.sends_on(p, 2) == {(0, 0): -6.0, (0, 1): 3.0, (1, 1): -12.0}
+    assert pm.sends_on(None, 2) == {}
+
+
+# ---------------------------------------------------------------- Annuler / Rétablir
+class Clock:
+    def __init__(self):
+        self.now = 100.0
+
+    def __call__(self):
+        return self.now
+
+
+def test_values_compare_with_a_tolerance():
+    assert pm.same_value(-6.0, -6.0004) and not pm.same_value(-6.0, -6.1)
+    assert pm.same_value((0.1, 0.2), [0.1, 0.2004]) and not pm.same_value((0.1, 0.2), (0.1,))
+    assert not pm.same_value(True, 1.0) and pm.same_value(False, False)
+    assert pm.Change("gain", 0, None, -6.0, -6.0).is_noop() and not pm.Change("mute", 0, None, False, True).is_noop()
+
+
+def test_undo_stack_records_undoes_and_redoes_in_order():
+    stack = pm.UndoStack(clock=Clock())
+    seen = []
+    stack.subscribe(lambda: seen.append(len(stack)))
+    assert not stack.record("rien", [pm.Change("mute", 0, None, True, True)])       # aucun changement
+    assert stack.record("muet", [pm.Change("mute", 0, None, False, True)])
+    assert stack.record("câble", [pm.Change("route", 1, 2, True, False)])
+    assert stack.can_undo() and not stack.can_redo() and stack.undo_label() == "câble"
+    step = stack.pop_undo()
+    assert step.label == "câble" and stack.redo_label() == "câble" and stack.undo_label() == "muet"
+    assert pm.undo_changes(step) == [(step.changes[0], True)]
+    step = stack.pop_redo()
+    assert pm.redo_changes(step) == [(step.changes[0], False)] and not stack.can_redo()
+    stack.pop_undo()
+    stack.record("gain", [pm.Change("gain", 0, None, 0.0, -3.0)])             # un nouveau geste efface « Rétablir »
+    assert not stack.can_redo() and stack.undo_label() == "gain"
+    assert seen                                                               # les boutons sont prévenus
+    assert stack.pop_undo() and stack.pop_undo() and stack.pop_undo() is None
+    assert stack.pop_redo() is not None
+
+
+def test_undo_reverts_a_group_from_last_to_first():
+    step = pm.UndoStep("Tout couper", (pm.Change("mute", 0, None, False, True), pm.Change("mute", 1, None, True, True),
+                                       pm.Change("route", 0, 1, True, False)))
+    assert [change.target for change, _value in pm.undo_changes(step)] == [("route", 0, 1), ("mute", 1, None),
+                                                                            ("mute", 0, None)]
+    assert [value for _change, value in pm.redo_changes(step)] == [True, True, False]
+
+
+def test_a_continuous_gesture_is_one_step():
+    clock = Clock()
+    stack = pm.UndoStack(clock=clock)
+    for db in (-1.0, -2.0, -3.5):                                            # fader glissé
+        stack.record("gain", [pm.Change("gain", 0, None, db + 1.0 if db == -1.0 else 99.0, db)], key="gain0")
+        clock.now += 0.1
+    assert len(stack) == 1
+    (change,) = stack.pop_undo().changes
+    assert (change.before, change.after) == (0.0, -3.5)                     # le premier « avant », le dernier « après »
+    stack.pop_redo()
+    clock.now += pm.UNDO_MERGE_S + 0.5                                       # plus tard : un nouveau geste
+    stack.record("gain", [pm.Change("gain", 0, None, -3.5, -6.0)], key="gain0")
+    assert len(stack) == 2
+
+
+def test_a_gesture_back_to_its_start_leaves_nothing_to_undo():
+    clock = Clock()
+    stack = pm.UndoStack(clock=clock)
+    stack.record("envoi", [pm.Change("send", 0, 1, 0.0, -3.0)], key="send0:1")
+    clock.now += 0.2
+    assert not stack.record("envoi", [pm.Change("send", 0, 1, -3.0, 0.0)], key="send0:1")
+    assert not stack.can_undo()
+
+
+def test_an_undone_step_never_absorbs_the_next_gesture():
+    clock = Clock()
+    stack = pm.UndoStack(clock=clock)
+    stack.record("gain", [pm.Change("gain", 0, None, 0.0, -3.0)], key="gain0")
+    stack.pop_undo()
+    stack.pop_redo()                                                         # rétabli tout de suite
+    stack.record("gain", [pm.Change("gain", 0, None, -3.0, -4.0)], key="gain0")
+    assert len(stack) == 2
+
+
+def test_undo_stack_is_bounded_and_can_be_cleared():
+    stack = pm.UndoStack(limit=3, clock=Clock())
+    for n in range(5):
+        stack.record(f"muet {n}", [pm.Change("mute", n, None, False, True)])
+    assert len(stack) == 3 and stack.undo_label() == "muet 4"
+    stack.clear()
+    assert not stack.can_undo() and not stack.can_redo() and stack.undo_label() == ""
+
+
+def test_preset_differences_are_atomic_changes():
+    current = MixerParams((StripParams(0.0, False, (True, False), (0.0, -6.0), (("pan", 0.0, 0.0),)),
+                           StripParams(-3.0, True, (False, False), (0.0, 0.0))), -2.0)
+    state = {"strips": [{"gain": -6.0, "mute": False, "routes": [True, True], "sends": [0.0, -12.0],
+                         "pads": {"pan": [0.25, 0.0], "fx": [1, 1]}},
+                        {"gain": -3.0, "mute": False, "routes": [False, False]}],
+             "headphone_db": -2.0}
+    changes = {change.target: (change.before, change.after) for change in pm.state_changes(current, state, 2)}
+    assert changes == {("gain", 0, None): (0.0, -6.0), ("route", 0, 1): (False, True),
+                       ("send", 0, 1): (-6.0, -12.0), ("pad", 0, "pan"): ((0.0, 0.0), (0.25, 0.0)),
+                       ("mute", 1, None): (True, False)}                     # « fx » : pas sur cette entrée
+    assert ("send", 0, 1) not in {c.target for c in pm.state_changes(current, state, 2, sends=False)}
+    assert pm.state_changes(current, current.to_state(), 2) == []
+    assert pm.preset_matches(current, current.to_state(), 2) and not pm.preset_matches(current, state, 2)
+    assert pm.state_changes(None, state, 2) == [] and pm.state_changes(current, None, 2) == []
+    assert not pm.preset_matches(None, state, 2)
+    broken = {"strips": ["?", {"gain": "fort", "routes": "non"}], "headphone_db": "x"}
+    assert pm.state_changes(current, broken, 2) == []                        # un preset abîmé ne casse rien
+
+
+# ---------------------------------------------------------------- raccourcis
+def test_shortcuts_are_listed_once_and_presets_follow_the_menu_order():
+    keys = [keys for keys, _what in pm.SHORTCUTS]
+    assert len(keys) == len(set(keys)) and all(what for _keys, what in pm.SHORTCUTS)
+    assert any("Ctrl+Z" in k for k in keys) and any("?" in k for k in keys)
+    assert pm.preset_for_key(["a", "b"], 2) == "b"
+    assert pm.preset_for_key(["a"], 2) is None and pm.preset_for_key(["a"], 0) is None
+
+
+def test_menu_items_can_show_a_shortcut():
+    entry = pm.item("Annuler", "undo", hint="Ctrl+Z")
+    assert entry.hint == "Ctrl+Z" and pm.item("Muet", "mute").hint == ""

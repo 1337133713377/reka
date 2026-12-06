@@ -810,21 +810,32 @@ def test_clicking_a_row_selects_it_and_shows_its_settings(pulse, qapp):
     assert view.patch.selected() == 2
 
 
-def test_inspector_pan_comp_gate_reach_the_engine(pulse, qapp):
+def test_inspector_intellipan_reaches_the_engine_and_is_undoable(pulse, qapp):
+    """L'Intellipan de la console (voix, position, effets) dans l'inspecteur : il règle Voicemeeter, garde le mode
+    choisi (le même que la console) et chaque geste s'annule."""
+    from ui.intellipan import IntelliPad
+
     view, window, vm = pulse
     view.patch.select(0)
     pump(qapp, 0.1)
     inspector = view.patch.inspector
-    if inspector.pan.group.isVisible():
-        inspector.pan.slider.setValue(pm.pan_to_slider(0.5))
-        pump(qapp, 0.1)
-        assert "pan" in view.log_model.text()
-    if inspector.comp.group.isVisible():
-        current = inspector.comp.slider.value()
-        inspector.comp.slider.setValue(pm.knob_to_slider(3.0) if current != pm.knob_to_slider(3.0)
-                                       else pm.knob_to_slider(4.0))      # une valeur différente de l'actuelle
-        pump(qapp, 0.1)
-        assert "compresseur" in view.log_model.text()
+    pad = inspector.pad
+    assert isinstance(pad, IntelliPad) and pad.isVisible()
+    assert pad.modes() == tuple(vm.pad_modes(0)) and len(pad.modes()) == 3      # entrée physique : trois modes
+    assert pad.value("color") == pytest.approx((0.18, 0.62))                    # démo : un peu de couleur sur le micro
+    pad.set_mode("pan")
+    assert window._cfg["ui"]["pad_modes"][0] == "pan" and window.strips[0].pad.mode() == "pan"
+    pad._set_value(0.3, 0.0)                                                    # comme un glisser du cube
+    pump(qapp, 0.1)
+    assert strip_of(vm, 0).pad("pan") == pytest.approx((0.3, 0.0))
+    view.undo()
+    pump(qapp, 0.1)
+    assert strip_of(vm, 0).pad("pan") == pytest.approx((0.0, 0.0))
+    virtual = next(i for i in range(len(window.strips)) if not vm.is_physical(i))
+    view.patch.select(virtual)
+    pump(qapp, 0.05)
+    assert inspector.pad is not pad and inspector.pad.modes() == ("pan",)     # entrée virtuelle : position seule
+    assert not inspector.comp.group.isVisible() and not inspector.gate.group.isVisible()
     assert not view.grab().isNull()
 
 
@@ -988,3 +999,466 @@ def test_settings_section_buttons_follow_the_page(pulse, qapp):
     view.settings.show_section(pulse_settings.SECTION_ADVANCED)
     pump(qapp, 0.1)
     assert view.settings._buttons[pulse_settings.SECTION_ADVANCED].isChecked()
+
+
+# --------------------------------------------------------------------------- #
+# Câbles vivants
+# --------------------------------------------------------------------------- #
+def test_cables_come_alive_with_the_sound(pulse, qapp):
+    """Une entrée qui a du son fait circuler un flux sur ses câbles et allume ses ports ; une entrée muette
+    reste au repos ; le flux s'arrête quand l'écran est caché."""
+    view, window, vm = pulse
+    patch = view.patch.patch
+    view.set_route(1, 0, True)
+    view.set_mute(1, False)
+    pump(qapp, 0.6)
+    assert strip_of(vm, 0).mute                                              # démo : le micro est coupé
+    assert patch.activity(1) > 0 and patch.activity(0) == 0
+    assert patch.output_activity(0) > 0                                      # Monitor reçoit le son de l'entrée 2
+    assert patch.flowing()
+    before = patch.phase(1)
+    pump(qapp, 0.3)
+    assert patch.phase(1) != before and patch.phase(0) == 0                  # le flux avance, pas sur l'entrée muette
+    assert patch._flow_pen(1, view.ctx.outputs[0]) is not None and patch._flow_pen(0, view.ctx.outputs[0]) is None
+    assert not patch.grab().isNull()
+    window.set_view(interfaces.CONSOLE)
+    pump(qapp, 0.1)
+    assert not patch.flowing()
+    window.set_view(interfaces.PULSE)
+    pump(qapp, 0.3)
+    assert patch.flowing()
+
+
+def test_cables_without_animations_keep_their_halos(pulse, qapp):
+    from ui import styles
+
+    view, window, _vm = pulse
+    patch = view.patch.patch
+    view.set_route(1, 0, True)
+    view.set_mute(1, False)
+    before = styles.ANIMATIONS
+    try:
+        window._cfg["ui"]["animations"] = "off"
+        window.apply_appearance()
+        pump(qapp, 0.4)
+        assert not patch.flowing() and patch.flow_interval() == 0
+        assert patch.activity(1) > 0                                         # les halos suivent toujours le son
+        assert patch._flow_pen(1, view.ctx.outputs[0]) is None
+        window._cfg["ui"]["animations"] = "reduced"
+        window.apply_appearance()
+        pump(qapp, 0.3)
+        assert patch.flowing() and patch.flow_interval() == pm.FLOW_FRAME_MS["reduced"]
+    finally:
+        window._cfg["ui"]["animations"] = before
+        window.apply_appearance()
+
+
+# --------------------------------------------------------------------------- #
+# Niveaux d'envoi
+# --------------------------------------------------------------------------- #
+def wheel(widget, point, notches):
+    from PySide6.QtCore import QPoint, QPointF
+    from PySide6.QtGui import QWheelEvent
+    from PySide6.QtWidgets import QApplication
+
+    pos = QPointF(*point)
+    event = QWheelEvent(pos, QPointF(widget.mapToGlobal(pos.toPoint())), QPoint(0, 0), QPoint(0, int(120 * notches)),
+                        Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False)
+    QApplication.sendEvent(widget, event)
+    return event
+
+
+def test_inspector_send_levels_reach_the_engine(pulse, qapp):
+    """Potato : chaque envoi de l'inspecteur a son curseur de niveau (le knob de la console)."""
+    view, _window, vm = pulse
+    assert vm.supports_sends and view.ctx.sends
+    view.patch.select(1)
+    pump(qapp, 0.1)
+    inspector = view.patch.inspector
+    slider = inspector.send_slider(1)
+    assert slider is not None and slider.isVisible()
+    assert slider.value() == pm.gain_to_slider(strip_of(vm, 1).sends[1])
+    slider.setValue(pm.gain_to_slider(-7.3))                                # arrondi au demi-dB
+    pump(qapp, 0.1)
+    assert strip_of(vm, 1).sends[1] == pytest.approx(-7.5)
+    assert inspector._sends[1][1].text() == "−7.5 dB"
+    vm.set_send(1, 1, -3.0)                                                 # venu de la console : le curseur suit
+    pump(qapp, 0.1)
+    assert slider.value() == pm.gain_to_slider(-3.0)
+    assert inspector.send_slider(99) is None
+
+
+def test_wheel_on_a_cable_sets_its_send_level(pulse, qapp):
+    view, _window, vm = pulse
+    patch = view.patch.patch
+    view.set_route(1, 2, True)
+    vm.set_send(1, 2, -6.0)
+    pump(qapp, 0.2)
+    assert patch.send_level(1, 2) == -6.0
+    width = patch.cable_width(1, 2)
+    point = pm.bezier_point(patch.geo.cable(1, 2), 0.5)
+    patch._hover_cable = patch.geo.hit_cable(*point, patch.routes())
+    assert patch._hover_cable == (1, 2)
+    event = wheel(patch, point, 2)
+    pump(qapp, 0.1)
+    assert event.isAccepted() and strip_of(vm, 1).sends[2] == pytest.approx(-5.0)
+    assert patch.cable_width(1, 2) > width                                  # le câble s'épaissit
+    assert "−5.0 dB" in patch._hover_tip()
+    off = wheel(patch, (2.0, 2.0), 1)                                       # hors d'un câble : la zone défile
+    assert not off.isAccepted()
+
+
+def test_banana_has_switches_without_levels(qapp, pulse_cfg):
+    from core.app_volume import DemoAppVolumes
+    from core.demo import DemoProcesses, DemoReaper, DemoVoicemeeter
+    from ui.main_window import MainWindow
+
+    pulse_cfg["voicemeeter"]["kind"] = "banana"
+    vm = DemoVoicemeeter(pulse_cfg)
+    window = MainWindow(cfg=pulse_cfg, vm=vm, reaper=DemoReaper(pulse_cfg), processes=DemoProcesses(),
+                        persist=False, apps=DemoAppVolumes())
+    try:
+        view = window.pulse
+        assert not vm.supports_sends and not view.ctx.sends
+        assert view.patch.inspector._routes and view.patch.inspector.send_slider(0) is None
+        assert view.patch.patch.send_level(0, 0) is None and view.patch.patch.cable_width(0, 0) == 3.0
+        view.nudge_send(0, 0, 3)                                            # rien à régler : rien ne casse
+    finally:
+        window.close()
+
+
+# --------------------------------------------------------------------------- #
+# Patchbay : câble tiré depuis une sortie
+# --------------------------------------------------------------------------- #
+def test_patchbay_drag_from_an_output_to_an_input(pulse, qapp):
+    view, _window, vm = pulse
+    patch = view.patch.patch
+    view.set_route(3, 1, False)
+    pump(qapp, 0.1)
+    x0, y0 = patch.geo.out_port(1)
+    x1, y1 = patch.geo.in_port(3)
+    QTest.mousePress(patch, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(int(x0), int(y0)))
+    QTest.mouseMove(patch, QPoint(int((x0 + x1) / 2), int((y0 + y1) / 2)))
+    assert patch._drag == ("out", 1)
+    QTest.mouseRelease(patch, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(int(x1), int(y1)))
+    pump(qapp, 0.1)
+    assert strip_of(vm, 3).routes[1] and (3, 1) in patch.routes()
+
+
+# --------------------------------------------------------------------------- #
+# Annuler / Rétablir
+# --------------------------------------------------------------------------- #
+def test_a_cut_cable_comes_back_with_undo(pulse, qapp):
+    view, _window, vm = pulse
+    patch = view.patch.patch
+    view.set_route(2, 0, True)
+    pump(qapp, 0.1)
+    view.history.clear()
+    assert not view.undo_button.isEnabled() and not view.redo_button.isEnabled()
+    point = pm.bezier_point(patch.geo.cable(2, 0), 0.5)
+    QTest.mouseClick(patch, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                     QPoint(int(point[0]), int(point[1])))
+    pump(qapp, 0.1)
+    assert not strip_of(vm, 2).routes[0]
+    assert view.undo_button.isEnabled() and "✕" in view.undo_button.toolTip()
+    view.undo_button.click()
+    pump(qapp, 0.1)
+    assert strip_of(vm, 2).routes[0] and (2, 0) in patch.routes()
+    assert view.redo_button.isEnabled() and "Annulé" in view.log_model.text()
+    view.redo()
+    pump(qapp, 0.1)
+    assert not strip_of(vm, 2).routes[0]
+    view.undo()
+    view.undo()                                                             # plus rien : un mot dans le journal
+    assert "Rien à annuler" in view.log_model.text()
+
+
+def test_a_fader_drag_is_undone_in_one_step(pulse, qapp):
+    view, _window, vm = pulse
+    view.history.clear()
+    fader = view.patch.rows[1].controls.fader
+    for db in (-2.0, -5.0, -9.5):
+        fader._user_set(db)
+        pump(qapp, 0.05)
+    assert strip_of(vm, 1).gain == pytest.approx(-9.5, abs=0.2) and len(view.history) == 1
+    view.undo()
+    pump(qapp, 0.1)
+    assert strip_of(vm, 1).gain == pytest.approx(0.0, abs=0.2)
+    assert not view.history.can_undo() and view.history.can_redo()
+
+
+def test_mute_all_solo_and_presets_can_be_undone(pulse, qapp):
+    view, window, vm = pulse
+    count = len(window.strips)
+    before = [strip_of(vm, i).mute for i in range(count)]
+    view.mute_all()
+    pump(qapp, 0.1)
+    assert all(strip_of(vm, i).mute for i in range(count))
+    view.undo()
+    pump(qapp, 0.1)
+    assert [strip_of(vm, i).mute for i in range(count)] == before
+    view.set_solo(2, True)
+    pump(qapp, 0.1)
+    view.undo()                                                             # le solo s'annule : muets d'avant
+    pump(qapp, 0.1)
+    assert not view.is_solo(2) and [strip_of(vm, i).mute for i in range(count)] == before
+    view.redo()
+    pump(qapp, 0.1)
+    assert view.is_solo(2) and view.patch.rows[2].controls.solo.isChecked()
+    view.set_solo(2, False)
+    pump(qapp, 0.1)
+    vm.set_gain(0, -12.0)
+    pump(qapp, 0.1)
+    view.save_preset("calme")
+    vm.set_gain(0, 0.0)
+    vm.set_route(1, 2, True)
+    pump(qapp, 0.1)
+    view.load_preset("calme")
+    pump(qapp, 0.2)
+    assert strip_of(vm, 0).gain == pytest.approx(-12.0, abs=0.2) and not strip_of(vm, 1).routes[2]
+    assert view.history.undo_label() == "preset « calme »"
+    view.undo()                                                             # preset chargé par erreur
+    pump(qapp, 0.2)
+    assert strip_of(vm, 0).gain == pytest.approx(0.0, abs=0.2) and strip_of(vm, 1).routes[2]
+
+
+def test_cutting_every_cable_of_an_input_is_one_step(pulse, qapp, choose):
+    view, _window, vm = pulse
+    for output in range(len(view.ctx.outputs)):
+        view.set_route(3, output, True)
+    pump(qapp, 0.1)
+    view.history.clear()
+    choose("cut_all")
+    view.strip_menu(3, QPoint(0, 0))
+    pump(qapp, 0.1)
+    assert not any(strip_of(vm, 3).routes[:len(view.ctx.outputs)]) and len(view.history) == 1
+    view.undo()
+    pump(qapp, 0.1)
+    assert all(strip_of(vm, 3).routes[:len(view.ctx.outputs)])
+
+
+def test_engine_changes_are_not_in_the_history(pulse, qapp):
+    view, _window, vm = pulse
+    view.history.clear()
+    vm.set_gain(0, -20.0)                                                   # venu de Voicemeeter ou de la console
+    vm.set_mute(2, True)
+    pump(qapp, 0.2)
+    assert not view.history.can_undo()
+
+
+# --------------------------------------------------------------------------- #
+# Raccourcis clavier
+# --------------------------------------------------------------------------- #
+def key(window, qapp, code, modifiers=Qt.KeyboardModifier.NoModifier, text=""):
+    from PySide6.QtGui import QKeyEvent
+    from PySide6.QtWidgets import QApplication
+
+    target = QApplication.focusWidget() or window
+    if text:
+        QApplication.sendEvent(target, QKeyEvent(QKeyEvent.Type.KeyPress, code, modifiers, text))
+    else:
+        QTest.keyClick(target, code, modifiers)
+    pump(qapp, 0.1)
+
+
+def test_keyboard_drives_the_selected_input(pulse, qapp):
+    view, window, vm = pulse
+    window.activateWindow()
+    view.show_tab(pm.TAB_PATCH)
+    view.patch.select(1)
+    view.focus_keys()
+    pump(qapp, 0.1)
+    mute = strip_of(vm, 1).mute
+    key(window, qapp, Qt.Key.Key_M)
+    assert strip_of(vm, 1).mute is (not mute)
+    key(window, qapp, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+    assert strip_of(vm, 1).mute is mute
+    key(window, qapp, Qt.Key.Key_Y, Qt.KeyboardModifier.ControlModifier)
+    assert strip_of(vm, 1).mute is (not mute)
+    key(window, qapp, Qt.Key.Key_Down)
+    assert view.patch.selected() == 2
+    key(window, qapp, Qt.Key.Key_Up)
+    key(window, qapp, Qt.Key.Key_Up)
+    key(window, qapp, Qt.Key.Key_Up)                                       # bloqué sur la première entrée
+    assert view.patch.selected() == 0
+    gain = strip_of(vm, 0).gain
+    key(window, qapp, Qt.Key.Key_Right, Qt.KeyboardModifier.ShiftModifier)
+    key(window, qapp, Qt.Key.Key_Left)
+    assert strip_of(vm, 0).gain == pytest.approx(gain + 2.5, abs=0.01)
+    key(window, qapp, Qt.Key.Key_S)
+    assert view.is_solo(0)
+    key(window, qapp, Qt.Key.Key_S)
+    assert not view.is_solo(0)
+
+
+def test_keyboard_tabs_presets_and_help(pulse, qapp):
+    view, window, vm = pulse
+    window.activateWindow()
+    view.focus_keys()
+    key(window, qapp, Qt.Key.Key_2, Qt.KeyboardModifier.ControlModifier)
+    assert view.current_tab() == pm.TAB_FX
+    key(window, qapp, Qt.Key.Key_1, Qt.KeyboardModifier.ControlModifier)
+    assert view.current_tab() == pm.TAB_PATCH
+    vm.set_gain(0, -9.0)
+    pump(qapp, 0.1)
+    view.save_preset("b")
+    vm.set_gain(0, -3.0)
+    pump(qapp, 0.1)
+    view.save_preset("a")                                                   # « a » vient avant « b » dans le menu
+    key(window, qapp, Qt.Key.Key_2, Qt.KeyboardModifier.AltModifier)
+    pump(qapp, 0.1)
+    assert strip_of(vm, 0).gain == pytest.approx(-9.0, abs=0.2)
+    key(window, qapp, Qt.Key.Key_7, Qt.KeyboardModifier.AltModifier)
+    assert "Aucun preset n° 7" in view.log_model.text()
+    view.focus_keys()
+    key(window, qapp, Qt.Key.Key_Question, Qt.KeyboardModifier.ShiftModifier, text="?")
+    assert view.shortcuts_card.isVisible()
+    key(window, qapp, Qt.Key.Key_Escape)
+    assert not view.shortcuts_card.isVisible()
+    key(window, qapp, Qt.Key.Key_F1)
+    assert view.shortcuts_card.isVisible()
+    QTest.mouseClick(view.shortcuts_card, Qt.MouseButton.LeftButton)
+    assert not view.shortcuts_card.isVisible()
+
+
+def test_shortcuts_sleep_while_the_console_is_shown(pulse, qapp):
+    view, window, vm = pulse
+    window.set_view(interfaces.CONSOLE)
+    window.activateWindow()
+    pump(qapp, 0.1)
+    view.patch.select(2)
+    mute = strip_of(vm, 2).mute
+    key(window, qapp, Qt.Key.Key_M)
+    key(window, qapp, Qt.Key.Key_3, Qt.KeyboardModifier.ControlModifier)
+    assert strip_of(vm, 2).mute is mute and view.current_tab() != pm.TAB_SETTINGS
+    window.set_view(interfaces.PULSE)
+
+
+def test_typing_in_a_field_is_not_a_shortcut(pulse, qapp):
+    view, window, vm = pulse
+    window.activateWindow()
+    view.show_tab(pm.TAB_FX)
+    pump(qapp, 0.1)
+    field = view.effects.panel.filter
+    field.setFocus()
+    pump(qapp, 0.05)
+    mute = strip_of(vm, view.patch.selected()).mute
+    QTest.keyClicks(field, "ms")
+    pump(qapp, 0.1)
+    assert field.text() == "ms" and strip_of(vm, view.patch.selected()).mute is mute
+    field.clear()
+
+
+# --------------------------------------------------------------------------- #
+# Comme le Master : EQ / 3D du casque, charge CPU, mise à jour
+# --------------------------------------------------------------------------- #
+def test_headphone_row_has_the_eq_and_3d_toggles(pulse, qapp, monkeypatch):
+    from core import listening
+
+    view, window, _vm = pulse
+    toggles = view.patch.master.listen
+    assert set(toggles) == {"eq", "surround"} and all(t.isVisible() for t in toggles.values())
+    toggles["surround"].click()
+    pump(qapp, 0.05)
+    assert listening.settings(window._cfg)["surround"]["enabled"] is True
+    assert window.master.listen_buttons["surround"].isChecked()              # le Master suit
+    assert toggles["surround"].isChecked()
+    toggles["surround"].click()
+    assert listening.settings(window._cfg)["surround"]["enabled"] is False
+    opened = []
+    monkeypatch.setattr(window, "open_settings", lambda tab=None: opened.append(tab))
+    toggles["eq"].click()                                                   # pas encore de casque : on le choisit
+    assert opened == ["Écoute"] and not toggles["eq"].isChecked()
+
+
+def test_header_shows_the_engine_load_like_the_master(qapp, pulse_cfg):
+    from core.demo import DemoLoad, DemoReaper
+    from core.engine_load import EngineLoadMonitor
+
+    reaper = DemoReaper(pulse_cfg)
+    window = window_with_load(qapp, pulse_cfg, reaper, EngineLoadMonitor(DemoLoad(reaper)))
+    try:
+        view = window.pulse
+        assert _wait_for(qapp, lambda: view.load_meter.isVisible() and view.load_meter.rows())
+        assert view.load_meter.rows()[0][0] == "CPU"
+        window._cfg["ui"]["show_load"] = False
+        window.apply_appearance()
+        assert not view.load_meter.isVisible()
+    finally:
+        window.close()
+
+
+def window_with_load(qapp, cfg, reaper, load):
+    from core.app_volume import DemoAppVolumes
+    from core.demo import DemoProcesses, DemoVoicemeeter
+    from ui.main_window import MainWindow
+
+    window = MainWindow(cfg=cfg, vm=DemoVoicemeeter(cfg), reaper=reaper, processes=DemoProcesses(), persist=False,
+                        apps=DemoAppVolumes(), load=load)
+    window.resize(1500, 900)
+    window.show()
+    pump(qapp, 0.2)
+    return window
+
+
+def test_header_update_pill_like_the_master(pulse, qapp, monkeypatch):
+    from core.updater import UpdateInfo
+
+    view, window, _vm = pulse
+    assert not view.update_button.isVisible()
+    window._on_update_available(UpdateInfo("9.9.9", 999, "abc", "https://example.invalid/REKA.exe", "", 0, "", ""))
+    pump(qapp, 0.05)
+    assert view.update_button.isVisible() and "9.9.9" in view.update_button.text()
+    opened = []
+    monkeypatch.setattr(window, "open_update", lambda: opened.append(True))
+    view.update_button.click()
+    assert opened == [True]
+
+
+# --------------------------------------------------------------------------- #
+# Presets : remplacer, preset en cours, solo
+# --------------------------------------------------------------------------- #
+def test_replacing_a_preset_asks_first(pulse, qapp, monkeypatch):
+    from PySide6.QtWidgets import QInputDialog
+
+    view, _window, vm = pulse
+    vm.set_gain(0, -6.0)
+    pump(qapp, 0.1)
+    view.save_preset("live")
+    vm.set_gain(0, -1.0)
+    pump(qapp, 0.1)
+    monkeypatch.setattr(QInputDialog, "getText", lambda *_args, **_kwargs: ("live", True))
+    asked = []
+    monkeypatch.setattr(pw, "confirm", lambda _parent, _title, text: asked.append(text) or False)
+    view.ask_preset_name()
+    assert asked and view.presets.get("live")["strips"][0]["gain"] == pytest.approx(-6.0)   # gardé
+    monkeypatch.setattr(pw, "confirm", lambda *_args: True)
+    view.ask_preset_name()
+    assert view.presets.get("live")["strips"][0]["gain"] == pytest.approx(-1.0, abs=0.2)    # remplacé
+
+
+def test_presets_button_names_the_current_preset(pulse, qapp):
+    view, _window, vm = pulse
+    assert view.presets_button.text().startswith("Presets")
+    view.save_preset("Stream")
+    pump(qapp, 0.1)
+    assert view.current_preset() == "Stream" and view.presets_button.text().startswith("Stream")
+    assert view.presets_button.property("current") is True
+    vm.set_gain(2, -15.0)                                                   # un réglage change : plus le preset
+    pump(qapp, 0.2)
+    assert view.current_preset() is None and view.presets_button.text().startswith("Presets")
+    view.load_preset("Stream")
+    pump(qapp, 0.2)
+    assert view.current_preset() == "Stream"
+
+
+def test_loading_a_preset_ends_the_solo(pulse, qapp):
+    view, window, vm = pulse
+    view.save_preset("tous")
+    view.set_solo(1, True)
+    pump(qapp, 0.1)
+    view.load_preset("tous")
+    pump(qapp, 0.2)
+    assert not view.is_solo(1) and not view.patch.rows[1].controls.solo.isChecked()
+    assert [strip_of(vm, i).mute for i in range(len(window.strips))] == \
+        [s["mute"] for s in view.presets.get("tous")["strips"]]

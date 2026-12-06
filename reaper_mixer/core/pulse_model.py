@@ -13,7 +13,12 @@ sans fenêtre est ici, pour être testé sans Qt :
 - le journal (les dernières actions, avec fusion des réglages continus) ;
 - les presets (état complet de la console, mémorisé dans la config) ;
 - les menus contextuels (description des entrées, sans widget) ;
-- les lignes d'effets et leur filtre.
+- les lignes d'effets et leur filtre ;
+- les câbles « vivants » : activité de chaque entrée et de chaque sortie d'après les niveaux, flux qui
+  avance le long des câbles au rythme du son ;
+- les niveaux d'envoi (knobs de la console) : épaisseur des câbles, pas de la molette ;
+- l'historique Annuler / Rétablir (changements atomiques, fusion des gestes continus, presets) ;
+- les raccourcis clavier (liste affichée dans l'aide).
 """
 
 from __future__ import annotations
@@ -24,7 +29,7 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
-from core.voicemeeter_ctrl import GAIN_MAX_DB, GAIN_MIN_DB, MixerParams, clamp_gain
+from core.voicemeeter_ctrl import GAIN_MAX_DB, GAIN_MIN_DB, MixerParams, StripParams, clamp_gain
 
 # --------------------------------------------------------------------------- #
 # Onglets
@@ -505,6 +510,7 @@ class MenuItem:
     key: str = ""
     checked: bool = False
     enabled: bool = True
+    hint: str = ""                 # raccourci clavier affiché à droite (« Ctrl+Z »)
 
 
 SEP = MenuItem(SEPARATOR)
@@ -514,8 +520,8 @@ def header(text: str) -> MenuItem:
     return MenuItem(HEADER, text)
 
 
-def item(text: str, key: str, checked: bool = False, enabled: bool = True) -> MenuItem:
-    return MenuItem(ITEM, text, key, checked, enabled)
+def item(text: str, key: str, checked: bool = False, enabled: bool = True, hint: str = "") -> MenuItem:
+    return MenuItem(ITEM, text, key, checked, enabled, hint)
 
 
 def clean_menu(items: Iterable[MenuItem | None]) -> list[MenuItem]:
@@ -666,3 +672,364 @@ def setting_matches(query: str | None, *texts: Any) -> bool:
         return True
     haystack = " ".join(_plain(text) for text in texts)
     return all(word in haystack for word in words)
+
+
+# --------------------------------------------------------------------------- #
+# Câbles vivants : le son circule dans le patchbay
+# --------------------------------------------------------------------------- #
+# Chaque entrée a une « activité » (0 au repos … 1 à pleine voix) tirée de son niveau post-fader. Sur ses câbles,
+# un flux de petits traits avance de l'entrée vers la sortie, d'autant plus vite et plus lumineux que le son est
+# fort ; les ports s'entourent d'un halo. Une sortie s'allume avec l'entrée la plus forte qui lui arrive (niveau
+# de l'entrée + niveau d'envoi du knob) : Voicemeeter ne donne pas le niveau de chaque bus ici, c'est une
+# estimation fidèle à ce que la console envoie.
+ACTIVITY_FLOOR_DB = -54.0          # en dessous : câble au repos (bruit de fond d'un micro)
+ACTIVITY_TOP_DB = -6.0             # au-dessus : activité maximale
+ACTIVITY_FALL = 0.06               # retombée du halo par image (le halo monte d'un coup, retombe doucement)
+ACTIVITY_EPSILON = 0.02            # en dessous : rien à dessiner
+FLOW_SPEED_MIN = 22.0              # vitesse du flux (pixels par seconde) au plus faible…
+FLOW_SPEED_MAX = 150.0             # … et à pleine voix
+FLOW_DASH = 2.0                    # trait du flux (en largeurs de câble)…
+FLOW_GAP = 6.0                     # … et espace entre deux traits
+FLOW_FRAME_MS = {"on": 33, "reduced": 80}    # cadence de l'animation selon ⚙ → Interface → Animations
+FLOW_REDUCED_FACTOR = 0.5          # animations réduites : le flux avance moitié moins vite
+
+
+def activity(db: float | None) -> float:
+    """Activité (0 … 1) d'un niveau en dB : 0 sous `ACTIVITY_FLOOR_DB`, 1 à partir de `ACTIVITY_TOP_DB`."""
+    if db is None:
+        return 0.0
+    try:
+        db = float(db)
+    except (TypeError, ValueError):
+        return 0.0
+    if math.isnan(db):
+        return 0.0
+    return max(0.0, min(1.0, (db - ACTIVITY_FLOOR_DB) / (ACTIVITY_TOP_DB - ACTIVITY_FLOOR_DB)))
+
+
+def pair_activity(levels: Sequence[float] | None) -> float:
+    """Activité d'une entrée stéréo : son canal le plus fort."""
+    if not levels:
+        return 0.0
+    return max(activity(level) for level in levels)
+
+
+def smooth_activity(previous: float, target: float, fall: float = ACTIVITY_FALL) -> float:
+    """Le halo suit un son qui monte tout de suite et retombe doucement (comme un VU-mètre)."""
+    target = max(0.0, min(1.0, float(target)))
+    return target if target >= previous else max(target, previous - fall)
+
+
+def flow_speed(level: float, factor: float = 1.0) -> float:
+    """Vitesse du flux (pixels par seconde) pour une activité ; 0 au repos."""
+    if level <= ACTIVITY_EPSILON:
+        return 0.0
+    return (FLOW_SPEED_MIN + (FLOW_SPEED_MAX - FLOW_SPEED_MIN) * min(1.0, level)) * max(0.0, factor)
+
+
+def flow_period(width: float) -> float:
+    """Longueur (pixels) d'un motif trait + espace pour un câble de cette largeur."""
+    return (FLOW_DASH + FLOW_GAP) * max(0.5, float(width))
+
+
+def advance_flow(phase: float, level: float, dt: float, factor: float = 1.0) -> float:
+    """Avance du flux d'une entrée pendant `dt` secondes (phase en pixels, toujours croissante modulo
+    un grand nombre pour ne jamais perdre en précision)."""
+    return (phase + flow_speed(level, factor) * max(0.0, dt)) % 10_000.0
+
+
+def send_db(strip: StripParams | None, output: int) -> float:
+    """Niveau d'envoi (dB) d'une entrée vers une sortie : celui de son knob dans la console (0 dB sinon)."""
+    if strip is None or not 0 <= output < len(strip.sends):
+        return 0.0
+    return float(strip.sends[output])
+
+
+def cables_activity(routes: Iterable[tuple[int, int]], muted: Iterable[int],
+                    levels: Sequence[Sequence[float]] | None, outputs: int,
+                    sends: Mapping[tuple[int, int], float] | None = None) -> list[float]:
+    """Activité estimée de chaque sortie : l'entrée la plus forte qui lui arrive par un câble (entrée non
+    muette), son niveau d'envoi compris (`sends` : {(entrée, sortie): dB}, None si le moteur n'en gère pas)."""
+    result = [0.0] * max(0, outputs)
+    muted = set(muted)
+    for i, j in routes:
+        if i in muted or not 0 <= j < len(result) or not levels or i >= len(levels) or not levels[i]:
+            continue
+        loudest = max(float(level) for level in levels[i])
+        gain = float(sends.get((i, j), 0.0)) if sends is not None else 0.0
+        result[j] = max(result[j], activity(loudest + gain))
+    return result
+
+
+def output_activity(params: MixerParams | None, levels: Sequence[Sequence[float]] | None, outputs: int,
+                    sends: bool = True) -> list[float]:
+    """`cables_activity` d'après les paramètres de la console."""
+    if params is None:
+        return [0.0] * max(0, outputs)
+    return cables_activity(routes_on(params, outputs), (i for i, s in enumerate(params.strips) if s.mute),
+                           levels, outputs, sends_on(params, outputs) if sends else None)
+
+
+# --------------------------------------------------------------------------- #
+# Niveaux d'envoi (knobs Monitor, Mic Out… de la console)
+# --------------------------------------------------------------------------- #
+SEND_STEP_DB = 0.5                 # un cran de molette sur un câble, comme les knobs de la console
+CABLE_WIDTH_MIN = 1.6              # câble à −60 dB…
+CABLE_WIDTH_MAX = 3.8              # … et à +12 dB (0 dB ≈ 3,4 px)
+
+
+def step_send(db: float, notches: float) -> float:
+    """Niveau d'envoi après `notches` crans de molette (0,5 dB chacun), arrondi au demi-dB, borné."""
+    return clamp_gain(round((float(db) + SEND_STEP_DB * notches) / SEND_STEP_DB) * SEND_STEP_DB)
+
+
+def cable_width(db: float | None) -> float:
+    """Épaisseur d'un câble selon son niveau d'envoi (None : moteur sans niveaux d'envoi, épaisseur normale)."""
+    if db is None:
+        return 3.0
+    return CABLE_WIDTH_MIN + (CABLE_WIDTH_MAX - CABLE_WIDTH_MIN) * meter_percent(db) / 100.0
+
+
+def sends_on(params: MixerParams | None, outputs: int) -> dict[tuple[int, int], float]:
+    """Niveau d'envoi de chaque câble posé : {(entrée, sortie): dB}."""
+    if params is None:
+        return {}
+    return {(i, j): send_db(params.strips[i], j) for i, j in routes_on(params, outputs)}
+
+
+def format_send(db: float) -> str:
+    """« +0.0 dB », « −6.5 dB », « −∞ » au plus bas (envoi coupé de fait)."""
+    db = clamp_gain(db)
+    if db <= GAIN_MIN_DB:
+        return "−∞"
+    return f"{db:+.1f} dB".replace("-", "−")
+
+
+# --------------------------------------------------------------------------- #
+# Annuler / Rétablir
+# --------------------------------------------------------------------------- #
+# Chaque geste de l'utilisateur sur l'écran Pulse devient une étape faite de changements atomiques (avant →
+# après) : un gain, un muet, un câble, un envoi, une position d'Intellipan, le casque, un solo. Annuler rejoue
+# les « avant » à l'envers ; rétablir rejoue les « après ». Un geste continu (fader glissé, molette) ne fait
+# qu'une étape tant qu'il dure. Les changements venus du moteur (Voicemeeter, la console, Discord…) ne sont pas
+# enregistrés : seul ce que l'on fait ici s'annule.
+UNDO_LIMIT = 100
+UNDO_MERGE_S = 1.0
+CHANGE_KINDS = ("gain", "mute", "route", "send", "pad", "headphone", "solo")
+
+
+@dataclass(frozen=True)
+class Change:
+    kind: str                      # l'un de CHANGE_KINDS
+    index: int = -1                # entrée (−1 : le casque)
+    sub: int | str | None = None   # sortie (câble, envoi) ou mode (Intellipan)
+    before: Any = None
+    after: Any = None
+
+    @property
+    def target(self) -> tuple:
+        return self.kind, self.index, self.sub
+
+    def is_noop(self) -> bool:
+        return same_value(self.before, self.after)
+
+
+def same_value(a: Any, b: Any) -> bool:
+    """Égalité tolérante : deux gains à 0,001 dB près sont égaux ; pareil pour une position (x, y)."""
+    if isinstance(a, bool) or isinstance(b, bool):
+        return bool(a) == bool(b) and type(a) is type(b)
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        return abs(float(a) - float(b)) < 1e-3
+    if isinstance(a, (tuple, list)) and isinstance(b, (tuple, list)):
+        return len(a) == len(b) and all(same_value(x, y) for x, y in zip(a, b))
+    return a == b
+
+
+@dataclass
+class UndoStep:
+    label: str
+    changes: tuple[Change, ...]
+    key: str | None = None
+    stamp: float = -math.inf       # dernier geste fusionné ; −∞ : l'étape n'accepte plus de fusion
+
+
+def merge_changes(old: Sequence[Change], new: Sequence[Change]) -> tuple[Change, ...]:
+    """Fusionne deux suites de changements : pour chaque cible, le premier « avant » et le dernier « après »."""
+    merged: dict[tuple, Change] = {}
+    for change in [*old, *new]:
+        first = merged.get(change.target)
+        merged[change.target] = change if first is None else Change(
+            change.kind, change.index, change.sub, first.before, change.after)
+    return tuple(merged.values())
+
+
+class UndoStack:
+    """Historique des gestes de l'écran Pulse (le plus récent en haut)."""
+
+    def __init__(self, limit: int = UNDO_LIMIT, clock: Callable[[], float] = time.monotonic,
+                 merge_s: float = UNDO_MERGE_S) -> None:
+        self._limit = max(1, int(limit))
+        self._clock = clock
+        self._merge_s = float(merge_s)
+        self._undo: list[UndoStep] = []
+        self._redo: list[UndoStep] = []
+        self._listeners: list[Callable[[], None]] = []
+
+    def subscribe(self, listener: Callable[[], None]) -> None:
+        self._listeners.append(listener)
+
+    def _notify(self) -> None:
+        for listener in list(self._listeners):
+            listener()
+
+    def record(self, label: str, changes: Iterable[Change], key: str | None = None) -> bool:
+        """Enregistre un geste. Renvoie False s'il ne change rien. Un geste de même `key` qui suit le précédent
+        de moins de `merge_s` secondes s'y ajoute (fader glissé, molette)."""
+        changes = tuple(change for change in changes if change.kind in CHANGE_KINDS)
+        now = self._clock()
+        top = self._undo[-1] if self._undo else None
+        if key is not None and top is not None and top.key == key and now - top.stamp <= self._merge_s:
+            merged = tuple(change for change in merge_changes(top.changes, changes) if not change.is_noop())
+            if merged:
+                top.changes, top.label, top.stamp = merged, label, now
+            else:                                       # revenu au point de départ : le geste n'a rien changé
+                self._undo.pop()
+            self._redo.clear()
+            self._notify()
+            return bool(merged)
+        changes = tuple(change for change in changes if not change.is_noop())
+        if not changes:
+            return False
+        self._undo.append(UndoStep(label, changes, key, now if key is not None else -math.inf))
+        del self._undo[:-self._limit]
+        self._redo.clear()
+        self._notify()
+        return True
+
+    def can_undo(self) -> bool:
+        return bool(self._undo)
+
+    def can_redo(self) -> bool:
+        return bool(self._redo)
+
+    def undo_label(self) -> str:
+        return self._undo[-1].label if self._undo else ""
+
+    def redo_label(self) -> str:
+        return self._redo[-1].label if self._redo else ""
+
+    def pop_undo(self) -> UndoStep | None:
+        """L'étape à annuler (à rejouer à l'envers, avec les « avant ») ; elle passe du côté Rétablir."""
+        if not self._undo:
+            return None
+        step = self._undo.pop()
+        step.stamp = -math.inf
+        self._redo.append(step)
+        self._notify()
+        return step
+
+    def pop_redo(self) -> UndoStep | None:
+        """L'étape à rétablir (à rejouer dans l'ordre, avec les « après ») ; elle revient du côté Annuler."""
+        if not self._redo:
+            return None
+        step = self._redo.pop()
+        step.stamp = -math.inf
+        self._undo.append(step)
+        self._notify()
+        return step
+
+    def clear(self) -> None:
+        if self._undo or self._redo:
+            self._undo.clear()
+            self._redo.clear()
+            self._notify()
+
+    def __len__(self) -> int:
+        return len(self._undo)
+
+
+def undo_changes(step: UndoStep) -> list[tuple[Change, Any]]:
+    """(changement, valeur à appliquer) pour annuler une étape : les « avant », du dernier au premier."""
+    return [(change, change.before) for change in reversed(step.changes)]
+
+
+def redo_changes(step: UndoStep) -> list[tuple[Change, Any]]:
+    """(changement, valeur à appliquer) pour rétablir une étape : les « après », dans l'ordre."""
+    return [(change, change.after) for change in step.changes]
+
+
+def _as_float(value: Any, default: float) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def state_changes(params: MixerParams | None, state: Mapping[str, Any] | None, outputs: int,
+                  sends: bool = True) -> list[Change]:
+    """Ce que changerait l'application d'un état sauvegardé (preset) à la console actuelle : les changements
+    atomiques, pour pouvoir annuler un preset chargé par erreur."""
+    if params is None or not isinstance(state, Mapping):
+        return []
+    changes: list[Change] = []
+    saved_strips = state.get("strips")
+    saved_strips = saved_strips if isinstance(saved_strips, (list, tuple)) else []
+    for i, (strip, saved) in enumerate(zip(params.strips, saved_strips)):
+        if not isinstance(saved, Mapping):
+            continue
+        if "gain" in saved:
+            changes.append(Change("gain", i, None, strip.gain, clamp_gain(_as_float(saved["gain"], strip.gain))))
+        if "mute" in saved:
+            changes.append(Change("mute", i, None, bool(strip.mute), bool(saved["mute"])))
+        routes = saved.get("routes")
+        for j, on in enumerate(list(routes)[:min(outputs, len(strip.routes))] if isinstance(routes, (list, tuple))
+                               else []):
+            changes.append(Change("route", i, j, bool(strip.routes[j]), bool(on)))
+        levels = saved.get("sends")
+        if sends and isinstance(levels, (list, tuple)):
+            for j, db in enumerate(list(levels)[:min(outputs, len(strip.sends))]):
+                changes.append(Change("send", i, j, float(strip.sends[j]),
+                                      clamp_gain(_as_float(db, strip.sends[j]))))
+        pads = saved.get("pads")
+        if isinstance(pads, Mapping):
+            for mode, xy in pads.items():
+                current = strip.pad(str(mode))
+                if current is not None and isinstance(xy, (list, tuple)) and len(xy) == 2:
+                    changes.append(Change("pad", i, str(mode), tuple(current),
+                                          (_as_float(xy[0], current[0]), _as_float(xy[1], current[1]))))
+    if "headphone_db" in state:
+        changes.append(Change("headphone", -1, None, params.headphone_gain,
+                              clamp_gain(_as_float(state["headphone_db"], params.headphone_gain))))
+    return [change for change in changes if not change.is_noop()]
+
+
+def preset_matches(params: MixerParams | None, state: Mapping[str, Any] | None, outputs: int,
+                   sends: bool = True) -> bool:
+    """Vrai si la console est exactement dans l'état du preset (le bouton Presets affiche alors son nom)."""
+    return params is not None and isinstance(state, Mapping) and not state_changes(params, state, outputs, sends)
+
+
+# --------------------------------------------------------------------------- #
+# Raccourcis clavier (liste affichée dans l'aide « ? »)
+# --------------------------------------------------------------------------- #
+SHORTCUTS: tuple[tuple[str, str], ...] = (
+    ("Ctrl+Z", "Annuler le dernier geste"),
+    ("Ctrl+Y  ·  Ctrl+Maj+Z", "Rétablir"),
+    ("↑  ↓", "Entrée précédente / suivante"),
+    ("M", "Muet de l'entrée sélectionnée"),
+    ("S", "Solo de l'entrée sélectionnée"),
+    ("←  →", "Gain de l'entrée sélectionnée (−/+ 0,5 dB, Maj : 3 dB)"),
+    ("Ctrl+1  2  3", "Routing, Effets, Réglages"),
+    ("Ctrl+S", "Enregistrer un preset"),
+    ("Alt+1 … 9", "Rappeler le preset n° 1 … 9 (ordre du menu)"),
+    ("Ctrl+Maj+M", "Tout couper / tout rétablir"),
+    ("Molette sur un câble", "Niveau d'envoi (0,5 dB par cran)"),
+    ("?  ·  F1", "Cette aide"),
+)
+GAIN_KEY_STEP_DB = 0.5
+GAIN_KEY_BIG_STEP_DB = 3.0
+
+
+def preset_for_key(names: Sequence[str], number: int) -> str | None:
+    """Le preset rappelé par Alt+`number` (1 … 9), dans l'ordre alphabétique du menu ; None s'il n'y en a pas."""
+    return names[number - 1] if 1 <= number <= len(names) else None
