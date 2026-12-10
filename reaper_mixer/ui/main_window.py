@@ -732,6 +732,7 @@ class MainWindow(QMainWindow):
         first = self._update is None or self._update.build != update.build
         self._update = update
         self.master.set_update(update.version)
+        self._pulse_call("set_update", update.version)
         if first:
             self.toast.show_message(f"REKA {update.version} est disponible : "
                                     "clique sur « Mise à jour » dans le panneau Master.")
@@ -753,6 +754,7 @@ class MainWindow(QMainWindow):
             self._save_config()
             self._update = None
             self.master.set_update(None)
+            self._pulse_call("set_update", None)
         elif installed:
             self.restart_app()
 
@@ -859,6 +861,7 @@ class MainWindow(QMainWindow):
     def _on_load(self, load) -> None:
         show = bool(self._cfg.get("ui", {}).get("show_load", True))
         self.master.set_load(load, self._engine_label(), show)
+        self._pulse_call("on_load", load, self._engine_label(), show)       # mêmes jauges sur l'écran Pulse
 
     def _engine_label(self) -> str:
         return "Windows (Equalizer APO)" if self._reaper.kind == HOST_APO else self._reaper.label
@@ -867,6 +870,7 @@ class MainWindow(QMainWindow):
         """Jauges du Master : mesure lancée si l'option est active (réglages → Apparence)."""
         if self._load is None:
             self.master.set_load(None)
+            self._pulse_call("on_load", None)
             return
         if bool(self._cfg.get("ui", {}).get("show_load", True)):
             self._load.start()
@@ -874,6 +878,7 @@ class MainWindow(QMainWindow):
         else:
             self._load.stop()
             self.master.set_load(None)
+            self._pulse_call("on_load", None)
 
     def _show_fx_costs(self, sections: list | None = None) -> None:
         cores = os.cpu_count() or 1
@@ -964,8 +969,9 @@ class MainWindow(QMainWindow):
         """Pastilles EQ / 3D du Master, d'après la config."""
         current = listening.settings(self._cfg)
         eq = current["eq"]
-        self.master.set_listen(eq["enabled"], current["surround"]["enabled"], bool(eq["filters"]),
-                               eq["name"] or "personnalisée")
+        state = (eq["enabled"], current["surround"]["enabled"], bool(eq["filters"]), eq["name"] or "personnalisée")
+        self.master.set_listen(*state)
+        self._pulse_call("set_listen", *state)          # pastilles EQ / 3D de la ligne Casque de Pulse
 
     def toggle_listen(self, key: str, on: bool) -> None:
         """Pastille EQ / 3D cliquée."""
@@ -1138,6 +1144,9 @@ class MainWindow(QMainWindow):
                 self.pulse.rebuild()
                 self.pulse.on_project(self._reaper.project_path)
                 self._refresh_status()
+                self.show_listen()                    # comme le Master : EQ / 3D, charge, mise à jour
+                self._update_load()
+                self.pulse.set_update(self._update.version if self._update is not None else None)
             except Exception:         # un défaut de Pulse ne doit pas empêcher d'utiliser la console
                 log.exception("Écran Pulse indisponible : la console est affichée")
                 if self.pulse is not None:

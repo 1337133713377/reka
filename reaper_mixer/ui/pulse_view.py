@@ -21,15 +21,20 @@ couleurs dans ⚙ recolore aussi l'écran Pulse ; les cartes suivent « l'opacit
 La vue ne garde aucune logique de mixage : chaque action part vers le moteur (`vm`) ou vers la fenêtre
 principale (solo, muet global, effets), et l'état affiché vient des paramètres et niveaux que les moteurs
 renvoient. Elle est installée par `MainWindow` quand `ui.view` vaut « pulse ».
+
+Chaque geste fait ici (gain, muet, câble, envoi, Intellipan, casque, solo, « Tout couper », preset) entre dans
+l'historique : Ctrl+Z l'annule, Ctrl+Y le rétablit (boutons ↶ ↷ de l'en-tête). Les raccourcis clavier (liste :
+touche « ? ») ne sont actifs que quand l'écran Pulse est affiché.
 """
 
 from __future__ import annotations
 
 import logging
+from contextlib import contextmanager
 from pathlib import Path
 
 from PySide6.QtCore import QPoint, QPointF, QTimer, QUrl, Qt
-from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPixmap
+from PySide6.QtGui import QColor, QDesktopServices, QKeySequence, QPainter, QPixmap, QShortcut
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
                                QPushButton, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
 
@@ -44,6 +49,7 @@ from ui import pulse_pages as pages
 from ui import pulse_settings
 from ui import pulse_style as style
 from ui import pulse_widgets as pw
+from ui.master_widget import LoadMeter, UpdateButton
 
 log = logging.getLogger(__name__)
 
@@ -52,6 +58,8 @@ LOGO_HEIGHT = 38
 STATUS_TEXT_WIDTH = 220        # au-delà, le texte d'état est raccourci (la bulle d'aide garde tout)
 IMAGE_MAX_SIDE = 2560          # une image plus grande est réduite une fois pour toutes (redessin plus rapide)
 TAGLINE = "Console de mixage tout-en-un"
+LOAD_WIDTH = 176               # jauges CPU / GPU dans la ligne des onglets
+PRESET_TEXT_WIDTH = 150        # nom du preset en cours sur le bouton Presets
 
 
 def _logo_file() -> str:
@@ -81,6 +89,9 @@ class PulseView(QWidget):
         self._cfg = window._cfg
         self.ctx = pages.PulseContext()
         self.log_model = pm.PulseLog()
+        self.history = pm.UndoStack()           # Annuler / Rétablir
+        self._batch_changes: list[pm.Change] | None = None     # gestes groupés (« Tout couper »…)
+        self._replaying = False                 # pendant Annuler / Rétablir : rien n'est enregistré
         self.presets = pm.PresetStore(self._cfg)
         self._params: MixerParams | None = None
         self._solos: set[int] = set()           # entrées en solo
@@ -99,6 +110,7 @@ class PulseView(QWidget):
         self._logo_timer.setInterval(pm.LOGO_FRAME_MS)
         self._logo_timer.timeout.connect(self._logo_step)
         self._load_appearance()
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)     # ↑ ↓ ← → arrivent ici (après les champs de saisie)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -116,8 +128,13 @@ class PulseView(QWidget):
             self.stack.addWidget(page)
         root.addWidget(self.stack, 1)
         self._panels: list[pages.Page] = [self.patch, self.effects, self.settings]
+        self.shortcuts_card = pw.ShortcutsCard(self, pm.SHORTCUTS)
         self.apply_theme()
         self.apply_layout()
+        self.history.subscribe(self._refresh_history)
+        self._refresh_history()
+        self._shortcuts: list[QShortcut] = []
+        self._install_shortcuts()
 
         saved = self._section().get("tab")
         self.show_tab(saved if isinstance(saved, str) else pm.DEFAULT_TAB, remember=False)
@@ -167,11 +184,13 @@ class PulseView(QWidget):
         self.refresh_animations()
 
     def refresh_animations(self) -> None:
-        """L'égaliseur animé de la ligne du casque suit le réglage des animations (aucune : il se cache)."""
+        """L'égaliseur animé de la ligne du casque et le flux des câbles suivent le réglage des animations
+        (aucune : l'égaliseur se cache, les câbles gardent leurs halos sans flux)."""
         visualizer = self.patch.master.visualizer if self.patch.master is not None else None
         if visualizer is not None:
             visualizer.setVisible(visualizer.animated())
             visualizer.refresh_animation()
+        self.patch.patch.refresh_animation()
 
     def panel_opacity(self) -> float:
         return self._opacity
@@ -271,6 +290,13 @@ class PulseView(QWidget):
         pill_row.addWidget(self.status_label)
         top.addWidget(pill)
         top.addSpacing(6)
+        self.undo_button = pw.ArrowButton(-1)
+        self.undo_button.clicked.connect(lambda _checked=False: self.undo())
+        self.redo_button = pw.ArrowButton(1)
+        self.redo_button.clicked.connect(lambda _checked=False: self.redo())
+        top.addWidget(self.undo_button)
+        top.addWidget(self.redo_button)
+        top.addSpacing(4)
         self.presets_button = QPushButton("Presets  ▾")
         self.presets_button.setToolTip("Enregistrer l'état de la console, ou en rappeler un")
         self.presets_button.clicked.connect(lambda _checked=False: self.presets_menu())
@@ -286,6 +312,7 @@ class PulseView(QWidget):
         self.console_button.clicked.connect(lambda _checked=False: self.switch_view(interfaces.CONSOLE))
         for button in (self.presets_button, self.restart_button, self.mute_all_button, self.console_button):
             button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.setFocusPolicy(Qt.FocusPolicy.NoFocus)        # les flèches restent aux raccourcis
             top.addWidget(button)
         column.addLayout(top)
 
@@ -314,6 +341,15 @@ class PulseView(QWidget):
         # Ignored : le texte ne force jamais la fenêtre à s'élargir, il prend la place qui reste à droite des onglets
         self.stats_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         tabs_row.addWidget(self.stats_label, 1)
+        self.update_button = UpdateButton()            # comme la pill du Master : cachée sans nouvelle version
+        self.update_button.setFixedWidth(150)
+        self.update_button.clicked.connect(lambda _checked=False: self._w.open_update())
+        tabs_row.addSpacing(10)
+        tabs_row.addWidget(self.update_button)
+        self.load_meter = LoadMeter()                  # charge CPU / GPU du moteur d'effets, comme le Master
+        self.load_meter.setFixedWidth(LOAD_WIDTH)
+        tabs_row.addSpacing(10)
+        tabs_row.addWidget(self.load_meter)
         column.addLayout(tabs_row)
         return header
 
@@ -333,6 +369,8 @@ class PulseView(QWidget):
         strips = self._w.strips
         routing = True                   # REKA pilote toujours Voicemeeter : bus et envois
         names = [strip.strip_name() for strip in strips]
+        if len(names) != len(self.ctx.names):
+            self.history.clear()             # d'autres entrées : l'historique ne s'y applique plus
         self._solos = {index for index in self._solos if index < len(names)}
         self.ctx = pages.PulseContext(
             names=names,
@@ -342,6 +380,7 @@ class PulseView(QWidget):
             pan=True,
             dynamics=False,              # pas de compresseur / gate dans REKA
             fx=self.host.kind != HOST_NONE,
+            sends=bool(getattr(self._vm, "supports_sends", False)),     # Potato : knobs d'envoi réglables
             engine_title="Voicemeeter",
             master_title="Casque")
         for panel in self._panels:
@@ -365,6 +404,7 @@ class PulseView(QWidget):
         for panel in self._panels:
             panel.apply_params(params, solos)
         self._update_bar()
+        self._refresh_presets()
 
     def on_levels(self, levels: MixerLevels) -> None:
         for panel in self._panels:
@@ -416,6 +456,31 @@ class PulseView(QWidget):
             for panel in self._panels:
                 panel.apply_names(self.ctx.names)
             self.on_tracks(self._tracks)
+
+    # ---------------------------------------- comme le Master : écoute, charge, mise à jour
+    def set_listen(self, eq: bool, surround: bool, has_profile: bool, eq_name: str) -> None:
+        """Pastilles EQ / 3D de la ligne du casque (même état que celles du Master)."""
+        if self.patch.master is not None:
+            self.patch.master.set_listen(eq, surround, has_profile, eq_name)
+
+    def toggle_listen(self, key: str, on: bool) -> None:
+        """Pastille EQ / 3D cliquée sur la ligne du casque : la fenêtre l'applique (et choisit le casque d'abord
+        s'il n'y en a pas)."""
+        self._w.toggle_listen(key, on)
+        self.log(f"Casque  {'égalisation' if key == 'eq' else 'surround 3D'} {'allumé' if on else 'éteint'}"
+                 f"{'e' if key == 'eq' and on else ''}")
+
+    def on_load(self, load, engine: str = "", visible: bool = True) -> None:
+        """Charge CPU / GPU du moteur d'effets (jauges du Master), cachée sans mesure ou si l'option est éteinte."""
+        self.load_meter.set_load(load, engine)
+        self.load_meter.setVisible(bool(visible and load is not None))
+
+    def set_update(self, version: str | None) -> None:
+        """Pill « Mise à jour » (comme celle du Master) : visible quand une nouvelle version existe."""
+        if version:
+            self.update_button.set_text(f"Mise à jour {version}")
+            self.update_button.setToolTip(f"{config.APP_NAME} {version} est disponible : clic pour l'installer")
+        self.update_button.setVisible(bool(version))
 
     def set_status(self, ok: bool, text: str, detail: str = "") -> None:
         self.led.set_on(ok)
@@ -492,21 +557,63 @@ class PulseView(QWidget):
     def _valid(self, index: int) -> bool:
         return 0 <= index < len(self.ctx.names)
 
+    def _strip(self, index: int):
+        params = self._params
+        return params.strips[index] if params is not None and 0 <= index < len(params.strips) else None
+
+    def _record(self, label: str, changes: list, key: str | None = None) -> None:
+        """Entre un geste dans l'historique (sauf pendant Annuler / Rétablir), ou dans le groupe en cours."""
+        if self._replaying:
+            return
+        if self._batch_changes is not None:
+            self._batch_changes.extend(changes)
+            return
+        self.history.record(label, changes, key)
+
+    @contextmanager
+    def _batch(self, label: str):
+        """Plusieurs gestes qui n'en font qu'un dans l'historique (« Tout couper », couper tous les câbles…)."""
+        if self._batch_changes is not None or self._replaying:
+            yield
+            return
+        self._batch_changes = []
+        try:
+            yield
+        finally:
+            changes, self._batch_changes = self._batch_changes, None
+            self.history.record(label, changes)
+
     def set_gain(self, index: int, db: float) -> None:
         if not self._valid(index):
             return
         db = pm.clamp_gain(db)
+        strip = self._strip(index)
+        if strip is not None:
+            self._record(f"gain de {self._name(index)}", [pm.Change("gain", index, None, strip.gain, db)],
+                         key=f"gain{index}")
         self._vm.set_gain(index, db)
         self.log(f"{self._name(index)}  gain = {db:.1f} dB", key=f"gain{index}")
 
+    def nudge_gain(self, index: int, step: float) -> None:
+        """Gain de l'entrée ± `step` dB (flèches ← →), au demi-dB près."""
+        strip = self._strip(index)
+        if strip is not None:
+            self.set_gain(index, round((strip.gain + step) * 2) / 2)
+
     def set_headphone(self, db: float) -> None:
         db = pm.clamp_gain(db)
+        if self._params is not None:
+            self._record("volume du casque", [pm.Change("headphone", -1, None, self._params.headphone_gain, db)],
+                         key="headphone")
         self._vm.set_headphone_gain(db)
         self.log(f"Casque  gain = {db:.1f} dB", key="headphone")
 
     def set_mute(self, index: int, on: bool) -> None:
         if not self._valid(index):
             return
+        strip = self._strip(index)
+        if strip is not None:
+            self._record(f"muet de {self._name(index)}", [pm.Change("mute", index, None, bool(strip.mute), bool(on))])
         self._vm.set_mute(index, bool(on))
         self.log(f"{self._name(index)}  muet = {'oui' if on else 'non'}")
 
@@ -516,6 +623,13 @@ class PulseView(QWidget):
     def set_solo(self, index: int, on: bool) -> None:
         """Solo : seules les entrées en solo restent audibles ; sans solo, chacune retrouve son muet
         d'avant le premier solo."""
+        if not self._valid(index) or self._params is None:
+            return
+        self._record(f"solo de {self._name(index)}", [pm.Change("solo", index, None, self.is_solo(index), bool(on))])
+        self._solo(index, on)
+        self.log(f"{self._name(index)}  solo = {'oui' if on else 'non'}")
+
+    def _solo(self, index: int, on: bool) -> None:
         if not self._valid(index) or self._params is None:
             return
         strips = self._params.strips
@@ -531,26 +645,78 @@ class PulseView(QWidget):
                 self._vm.set_mute(i, mute)
         if not self._solos:
             self._pre_solo = {}
-        self.log(f"{self._name(index)}  solo = {'oui' if on else 'non'}")
         self.refresh_solos()
 
     def set_route(self, index: int, output: int, on: bool) -> None:
         if not self._valid(index) or not 0 <= output < len(self.ctx.outputs):
             return
-        self._vm.set_route(index, output, bool(on))
+        strip = self._strip(index)
         target = self.ctx.outputs[output].title
+        if strip is not None:
+            before = output < len(strip.routes) and bool(strip.routes[output])
+            self._record(f"{self._name(index)} {'→' if on else '✕'} {target}",
+                         [pm.Change("route", index, output, before, bool(on))])
+        self._vm.set_route(index, output, bool(on))
         self.log(f"{self._name(index)} {'→' if on else '✕'} {target}")
 
-    def set_pan(self, index: int, x: float) -> None:
+    def set_send(self, index: int, output: int, db: float) -> None:
+        """Niveau d'envoi d'une entrée vers une sortie (le knob de la console), si le moteur le gère."""
+        if not self._valid(index) or not 0 <= output < len(self.ctx.outputs) or not self.ctx.sends:
+            return
+        db = pm.clamp_gain(db)
+        strip = self._strip(index)
+        target = self.ctx.outputs[output].title
+        if strip is not None:
+            self._record(f"envoi {self._name(index)} → {target}",
+                         [pm.Change("send", index, output, pm.send_db(strip, output), db)], key=f"send{index}:{output}")
+        self._vm.set_send(index, output, db)
+        self.log(f"{self._name(index)} → {target}  envoi = {pm.format_send(db)}", key=f"send{index}:{output}")
+
+    def nudge_send(self, index: int, output: int, notches: float) -> None:
+        """Molette sur un câble : son niveau d'envoi, 0,5 dB par cran."""
+        strip = self._strip(index)
+        if strip is not None and self.ctx.sends:
+            self.set_send(index, output, pm.step_send(pm.send_db(strip, output), notches))
+
+    def set_pad(self, index: int, mode: str, x: float, y: float) -> None:
+        """Intellipan (voix, position, effets) de l'entrée sélectionnée, comme dans la console."""
         if not self._valid(index):
             return
-        y = 0.0
-        if self._params is not None and index < len(self._params.strips):
-            pad = self._params.strips[index].pad("pan")
-            if pad is not None:
-                y = pad[1]
-        self._vm.set_pad(index, "pan", x, y)
-        self.log(f"{self._name(index)}  pan = {x:+.2f}", key=f"pan{index}")
+        strip = self._strip(index)
+        before = strip.pad(mode) if strip is not None else None
+        if before is not None:
+            self._record(f"Intellipan de {self._name(index)}", [pm.Change("pad", index, mode, tuple(before), (x, y))],
+                         key=f"pad{index}:{mode}")
+        self._vm.set_pad(index, mode, x, y)
+        self.log(f"{self._name(index)}  {mode} = {x:+.2f} / {y:+.2f}", key=f"pad{index}:{mode}")
+
+    def set_pan(self, index: int, x: float) -> None:
+        """Position gauche / droite (menu « Pan → centre ») : le mode « pan » de l'Intellipan."""
+        strip = self._strip(index)
+        pad = strip.pad("pan") if strip is not None else None
+        self.set_pad(index, "pan", x, pad[1] if pad is not None else 0.0)
+
+    def pad_modes(self, index: int) -> tuple[str, ...]:
+        modes = getattr(self._vm, "pad_modes", None)
+        try:
+            return tuple(modes(index)) if callable(modes) and self._valid(index) else ()
+        except (IndexError, KeyError):
+            return ()
+
+    def is_physical(self, index: int) -> bool:
+        return bool(self._vm.is_physical(index)) if self._valid(index) else False
+
+    def pad_mode(self, index: int) -> str | None:
+        """Mode d'Intellipan retenu pour l'entrée (le même que dans la console)."""
+        modes = self._cfg.get("ui", {}).get("pad_modes", [])
+        return modes[index] if isinstance(modes, list) and 0 <= index < len(modes) else None
+
+    def pad_mode_changed(self, index: int, mode: str) -> None:
+        """Mode choisi dans l'inspecteur : retenu, et la console prend le même."""
+        self._w._on_pad_mode(index, mode)
+        strips = self._w.strips
+        if 0 <= index < len(strips) and getattr(strips[index], "pad", None) is not None:
+            strips[index].pad.set_mode(mode)
 
     def set_comp(self, index: int, value: float) -> None:
         """Compresseur : pas dans REKA (la carte est masquée, `ctx.dynamics` vaut False)."""
@@ -565,6 +731,8 @@ class PulseView(QWidget):
         mute = not (count and all(strip.mute for strip in params.strips[:count]))
         self._solos.clear()
         self._pre_solo = {}
+        self._record("Tout couper" if mute else "Tout rétablir",
+                     [pm.Change("mute", index, None, bool(params.strips[index].mute), mute) for index in range(count)])
         for index in range(count):
             self._vm.set_mute(index, mute)
         self.log("Tout coupé" if mute else "Tout rétabli")
@@ -767,19 +935,39 @@ class PulseView(QWidget):
             self.fx_remove(index, fx_index)
 
     # ------------------------------------------------------------------ presets
+    def current_preset(self) -> str | None:
+        """Le preset dans lequel la console est exactement (None : aucun, ou réglages modifiés depuis)."""
+        if self._params is None:
+            return None
+        outputs = len(self.ctx.outputs)
+        for name in self.presets.names():
+            if pm.preset_matches(self._params, self.presets.get(name), outputs, self.ctx.sends):
+                return name
+        return None
+
     def _refresh_presets(self) -> None:
-        count = len(self.presets.names())
-        self.presets_button.setToolTip(
-            f"{count} preset{'s' if count > 1 else ''} enregistré{'s' if count > 1 else ''} : "
-            "clic pour en rappeler un ou enregistrer l'état actuel" if count
-            else "Enregistrer l'état de la console (gains, muets, câbles…) pour le rappeler plus tard")
+        names = self.presets.names()
+        count = len(names)
+        current = self.current_preset() if count else None
+        self.presets_button.setText(f"{pw.elide(current, PRESET_TEXT_WIDTH, 12, True)}  ▾" if current else "Presets  ▾")
+        pages.set_property(self.presets_button, "current", bool(current))
+        if current:
+            tip = f"Preset en cours : « {current} » (la console est exactement dans cet état) · clic : menu"
+        elif count:
+            tip = (f"{count} preset{'s' if count > 1 else ''} enregistré{'s' if count > 1 else ''} : "
+                   "clic pour en rappeler un ou enregistrer l'état actuel · Alt+1…9 : rappel direct")
+        else:
+            tip = "Enregistrer l'état de la console (gains, muets, câbles, envois…) pour le rappeler plus tard"
+        self.presets_button.setToolTip(tip)
 
     def presets_menu(self) -> None:
-        """Menu du bouton Presets : rappeler, enregistrer l'état actuel, supprimer."""
+        """Menu du bouton Presets : rappeler (Alt+1…9), enregistrer l'état actuel, supprimer."""
         names = self.presets.names()
+        current = self.current_preset()
         items = [pm.header("Rappeler")]
-        items += [pm.item(name, f"load:{name}") for name in names]
-        items += [pm.SEP, pm.item("Enregistrer l'état actuel…", "save")]
+        items += [pm.item(name, f"load:{name}", checked=name == current, hint=f"Alt+{n}" if n <= 9 else "")
+                  for n, name in enumerate(names, start=1)]
+        items += [pm.SEP, pm.item("Enregistrer l'état actuel…", "save", hint="Ctrl+S")]
         if names:
             items += [pm.SEP, pm.header("Supprimer")]
             items += [pm.item(f"✕   {name}", f"delete:{name}") for name in names]
@@ -795,9 +983,14 @@ class PulseView(QWidget):
 
     def ask_preset_name(self) -> None:
         text, accepted = QInputDialog.getText(self, "Enregistrer un preset", "Nom du preset :",
-                                              QLineEdit.EchoMode.Normal, "")
-        if accepted:
-            self.save_preset(text)
+                                              QLineEdit.EchoMode.Normal, self.current_preset() or "")
+        if not accepted:
+            return
+        name = pm.clean_preset_name(text)
+        if name and self.presets.get(name) is not None and not pw.confirm(
+                self, "Remplacer le preset", f"Le preset « {name} » existe déjà. Le remplacer par l'état actuel ?"):
+            return
+        self.save_preset(text)
 
     def save_preset(self, name: str) -> None:
         if self._params is None:
@@ -817,14 +1010,167 @@ class PulseView(QWidget):
         if state is None:
             self.log("Aucun preset à charger")
             return
+        self._solos.clear()                  # le preset dit qui est muet : le solo d'avant n'a plus de sens
+        self._pre_solo = {}
+        self._record(f"preset « {name} »", pm.state_changes(self._params, state, len(self.ctx.outputs), self.ctx.sends))
         self._vm.apply_state(state)
         self.log(f"Preset chargé : {name}")
+        self.refresh_solos()
+
+    def load_preset_number(self, number: int) -> None:
+        """Alt+1…9 : le preset n° `number` dans l'ordre du menu."""
+        name = pm.preset_for_key(self.presets.names(), number)
+        if name is None:
+            self.log(f"Aucun preset n° {number} (Presets ▾ pour en enregistrer)")
+            return
+        self.load_preset(name)
 
     def delete_preset(self, name: str) -> None:
         if name and self.presets.delete(name):
             self._w._save_config()
             self._refresh_presets()
             self.log(f"Preset supprimé : {name}")
+
+    # ------------------------------------------------------- Annuler / Rétablir
+    def _refresh_history(self) -> None:
+        for button, can, label, verb, keys in (
+                (self.undo_button, self.history.can_undo(), self.history.undo_label(), "Annuler", "Ctrl+Z"),
+                (self.redo_button, self.history.can_redo(), self.history.redo_label(), "Rétablir", "Ctrl+Y")):
+            button.setEnabled(can)
+            button.setToolTip(f"{verb} : {label} ({keys})" if can else f"{verb} ({keys}) : rien pour le moment")
+
+    def undo(self) -> None:
+        step = self.history.pop_undo()
+        if step is None:
+            self.log("Rien à annuler")
+            return
+        self._replay(pm.undo_changes(step))
+        self.log(f"Annulé : {step.label}")
+
+    def redo(self) -> None:
+        step = self.history.pop_redo()
+        if step is None:
+            self.log("Rien à rétablir")
+            return
+        self._replay(pm.redo_changes(step))
+        self.log(f"Rétabli : {step.label}")
+
+    def _replay(self, changes) -> None:
+        self._replaying = True
+        try:
+            for change, value in changes:
+                self._apply_change(change, value)
+        finally:
+            self._replaying = False
+
+    def _apply_change(self, change: pm.Change, value) -> None:
+        """Rejoue un changement de l'historique vers le moteur (sans l'enregistrer de nouveau)."""
+        kind, index, sub = change.kind, change.index, change.sub
+        if kind == "headphone":
+            self._vm.set_headphone_gain(pm.clamp_gain(value))
+            return
+        if not self._valid(index):
+            return
+        if kind == "gain":
+            self._vm.set_gain(index, pm.clamp_gain(value))
+        elif kind == "mute":
+            self._vm.set_mute(index, bool(value))
+        elif kind == "route" and isinstance(sub, int) and 0 <= sub < len(self.ctx.outputs):
+            self._vm.set_route(index, sub, bool(value))
+        elif kind == "send" and isinstance(sub, int) and 0 <= sub < len(self.ctx.outputs) and self.ctx.sends:
+            self._vm.set_send(index, sub, pm.clamp_gain(value))
+        elif kind == "pad" and isinstance(sub, str) and isinstance(value, (tuple, list)) and len(value) == 2:
+            self._vm.set_pad(index, sub, float(value[0]), float(value[1]))
+        elif kind == "solo":
+            self._solo(index, bool(value))
+
+    # ---------------------------------------------------------------- clavier
+    def _install_shortcuts(self) -> None:
+        """Raccourcis de l'écran Pulse (actifs seulement quand il est affiché)."""
+        bindings = [
+            (QKeySequence.StandardKey.Undo, self.undo),
+            (QKeySequence.StandardKey.Redo, self.redo),
+            ("Ctrl+Y", self.redo),
+            ("Ctrl+Shift+Z", self.redo),
+            ("Ctrl+1", lambda: self.show_tab(pm.TAB_PATCH)),
+            ("Ctrl+2", lambda: self.show_tab(pm.TAB_FX)),
+            ("Ctrl+3", lambda: self.show_tab(pm.TAB_SETTINGS)),
+            ("Ctrl+S", self.ask_preset_name),
+            ("Ctrl+Shift+M", self.mute_all),
+            ("M", lambda: self._selected_action("mute")),
+            ("S", lambda: self._selected_action("solo")),
+            ("F1", self.toggle_shortcuts),
+        ]
+        bindings += [(f"Alt+{n}", lambda n=n: self.load_preset_number(n)) for n in range(1, 10)]
+        seen: set[str] = set()
+        for keys, slot in bindings:
+            sequence = QKeySequence(keys)
+            text = sequence.toString()
+            if not text or text in seen:          # Ctrl+Y est aussi la touche standard « Rétablir » sous Windows
+                continue
+            seen.add(text)
+            shortcut = QShortcut(sequence, self)
+            shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
+            shortcut.activated.connect(slot)
+            self._shortcuts.append(shortcut)
+
+    def shortcut_keys(self) -> list[str]:
+        return [shortcut.key().toString() for shortcut in self._shortcuts]
+
+    def focus_keys(self) -> None:
+        """Les touches ↑ ↓ ← → reviennent à l'écran (après un clic sur une ligne)."""
+        focus = QApplication.focusWidget()
+        if focus is None or not isinstance(focus, (QLineEdit,)):
+            self.setFocus(Qt.FocusReason.MouseFocusReason)
+
+    def _selected_action(self, action: str) -> None:
+        """M / S : muet ou solo de l'entrée sélectionnée (sur la page Routing)."""
+        if self._tab != pm.TAB_PATCH:
+            return
+        index = self.patch.selected()
+        strip = self._strip(index)
+        if strip is None:
+            return
+        if action == "mute":
+            self.set_mute(index, not strip.mute)
+        elif action == "solo":
+            self.set_solo(index, not self.is_solo(index))
+
+    def toggle_shortcuts(self) -> None:
+        """Aide des raccourcis clavier (touche « ? » ou F1)."""
+        card = self.shortcuts_card
+        if card.isVisible():
+            card.hide()
+        else:
+            card.show_over(self)
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802
+        """Touches qu'aucun champ n'a prises : ↑ ↓ (entrée), ← → (gain), « ? » (aide), Échap (fermer l'aide)."""
+        key, mods = event.key(), event.modifiers()
+        if event.text() == "?":
+            self.toggle_shortcuts()
+            event.accept()
+            return
+        if key == Qt.Key.Key_Escape and self.shortcuts_card.isVisible():
+            self.shortcuts_card.hide()
+            event.accept()
+            return
+        if self._tab == pm.TAB_PATCH and not mods & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier):
+            index = self.patch.selected()
+            if key in (Qt.Key.Key_Up, Qt.Key.Key_Down) and self.patch.rows:
+                self.patch.select(max(0, min(len(self.patch.rows) - 1, index + (-1 if key == Qt.Key.Key_Up else 1))))
+                event.accept()
+                return
+            if key in (Qt.Key.Key_Left, Qt.Key.Key_Right):
+                step = pm.GAIN_KEY_BIG_STEP_DB if mods & Qt.KeyboardModifier.ShiftModifier else pm.GAIN_KEY_STEP_DB
+                self.nudge_gain(index, step if key == Qt.Key.Key_Right else -step)
+                event.accept()
+                return
+        super().keyPressEvent(event)
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        QTimer.singleShot(0, self.focus_keys)
 
     # -------------------------------------------------------------------- menus
     def _strip_state(self, index: int):
@@ -868,16 +1214,18 @@ class PulseView(QWidget):
         strip = self._strip_state(index)
         if strip is None:
             return
-        for output, on in enumerate(strip.routes[:len(self.ctx.outputs)]):
-            if on:
-                self.set_route(index, output, False)
+        with self._batch(f"câbles de {self._name(index)} coupés"):
+            for output, on in enumerate(strip.routes[:len(self.ctx.outputs)]):
+                if on:
+                    self.set_route(index, output, False)
 
     def cut_output(self, output: int) -> None:
-        if self._params is None:
+        if self._params is None or not 0 <= output < len(self.ctx.outputs):
             return
-        for index, strip in enumerate(self._params.strips):
-            if output < len(strip.routes) and strip.routes[output]:
-                self.set_route(index, output, False)
+        with self._batch(f"câbles vers {self.ctx.outputs[output].title} coupés"):
+            for index, strip in enumerate(self._params.strips[:len(self.ctx.names)]):
+                if output < len(strip.routes) and strip.routes[output]:
+                    self.set_route(index, output, False)
 
     def output_menu(self, output: int, pos) -> None:
         if not 0 <= output < len(self.ctx.outputs):
@@ -911,15 +1259,21 @@ class PulseView(QWidget):
                  pm.item("Réglages", "settings"),
                  pm.item(f"Console {config.APP_NAME}", "console"),
                  pm.item("Redémarrer le moteur audio", "restart", enabled=can_restart),
-                 pm.item("Tout couper", "mute_all"),
+                 pm.item("Tout couper", "mute_all", hint="Ctrl+Maj+M"),
+                 pm.SEP,
+                 pm.item(f"Annuler {self.history.undo_label()}".strip(), "undo",
+                         enabled=self.history.can_undo(), hint="Ctrl+Z"),
+                 pm.item(f"Rétablir {self.history.redo_label()}".strip(), "redo",
+                         enabled=self.history.can_redo(), hint="Ctrl+Y"),
+                 pm.item("Raccourcis clavier…", "shortcuts", hint="?"),
                  pm.SEP,
                  pm.item("Copier le journal", "copy_log"),
                  pm.item("Vider le journal", "clear_log"),
                  pm.SEP,
                  pm.header("Aller à")]
-        for tab, _label in pm.TABS:
+        for number, (tab, _label) in enumerate(pm.TABS, start=1):
             items.append(pm.item(pm.tab_label(tab, self.ctx.routing), f"tab:{tab}",
-                                 checked=tab == self._tab))
+                                 checked=tab == self._tab, hint=f"Ctrl+{number}"))
         key = pw.run_menu(self, items, event.globalPos())
         event.accept()
         if not key:
@@ -937,6 +1291,12 @@ class PulseView(QWidget):
             self.restart_engine()
         elif key == "mute_all":
             self.mute_all()
+        elif key == "undo":
+            self.undo()
+        elif key == "redo":
+            self.redo()
+        elif key == "shortcuts":
+            self.toggle_shortcuts()
         elif key == "copy_log":
             QApplication.clipboard().setText(self.log_model.text())
         elif key == "clear_log":
