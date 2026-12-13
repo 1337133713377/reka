@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 APP_NAME = "REKA"
-APP_VERSION = "0.8.0"
+APP_VERSION = "0.9.0"
 APP_AUTHORS = "Regrettable et Zerka"   # développeurs
 APP_THANKS = "206"                     # remerciements pour sa contribution
 CONFIG_FILENAME = "config.json"
