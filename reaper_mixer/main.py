@@ -26,6 +26,9 @@ Options :
   --demo            interface avec des moteurs simulés (sans Voicemeeter ni REAPER)
   --host MOTEUR     en démo : moteur d'effets à simuler (reaper, flstudio, apo, none)
   --setup           ouvre le menu de sélection des moteurs avant de démarrer
+  --autoconfig      ouvre l'assistant de configuration automatique (installation de
+                    Voicemeeter et VB-CABLE, micro et casque, noms des boutons) ; il s'ouvre
+                    aussi tout seul au premier lancement, après le menu des moteurs
   --view ÉCRAN      écran principal (console ou pulse), sans poser la question
   --selftest IMAGE  rend la console en démo dans IMAGE puis quitte (vérif de build)
 """
@@ -43,13 +46,13 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import (QLockFile, QRectF, QThread, Qt, QtMsgType, QTimer, QUrl, Signal,
-                            qInstallMessageHandler)
+from PySide6.QtCore import (QLockFile, QObject, QRectF, QThread, Qt, QtMsgType, QTimer, QUrl, Signal,
+                            Slot, qInstallMessageHandler)
 from PySide6.QtGui import QColor, QDesktopServices, QFontDatabase, QIcon, QPainter, QPixmap
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox, QSplashScreen
 
-from core import config
+from core import autosetup, config
 from core.app_volume import create_backend
 from core.discord_rpc import create_discord_backend
 from core.media import create_media_backend
@@ -349,6 +352,59 @@ class StartupWorker(QThread):
 
 
 # --------------------------------------------------------------------------- #
+# Périphériques choisis dans l'assistant
+# --------------------------------------------------------------------------- #
+class DeviceAutoApply(QObject):
+    """Branche dans Voicemeeter le micro, le casque et VB-CABLE choisis dans l'assistant.
+
+    Voicemeeter donne sa liste de périphériques par devices_changed, émis depuis le thread
+    de scrutation : cet objet vit dans le thread principal, donc le signal arrive en file
+    et la config n'est jamais écrite depuis le thread de scrutation. Une seule réponse est
+    traitée par démarrage ; les périphériques introuvables (VB-CABLE pas encore actif avant
+    le redémarrage du PC…) sont retentés aux démarrages suivants (autosetup.finish_apply)."""
+
+    finished = Signal(object)        # liste des problèmes (vide si tout est branché)
+
+    def __init__(self, cfg: dict, vm: VoicemeeterController, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self._cfg = cfg
+        self._vm = vm
+        self._handled = False
+
+    def start(self) -> bool:
+        """Demande la liste des périphériques ; False s'il n'y a rien à appliquer."""
+        if not autosetup.has_pending(self._cfg):
+            return False
+        self._vm.devices_changed.connect(self._on_devices)
+        self._vm.request_devices()
+        return True
+
+    @Slot(object)
+    def _on_devices(self, report) -> None:
+        if self._handled:
+            return
+        self._handled = True
+        try:
+            self._vm.devices_changed.disconnect(self._on_devices)
+        except (RuntimeError, TypeError):
+            pass
+        assignments, problems = autosetup.plan_assignments(
+            self._cfg, report, self._vm.hardware_buses)
+        for item in assignments:
+            if item.kind == "strip":
+                self._vm.set_strip_device(int(item.target), item.driver, item.name)
+            else:
+                self._vm.set_bus_device(str(item.target), item.driver, item.name)
+            log.info("Configuration automatique : %s → %s « %s ».", item.role,
+                     item.driver.upper(), item.name)
+        for problem in problems:
+            log.warning("Configuration automatique : %s", problem)
+        autosetup.finish_apply(self._cfg, problems, [item.role for item in assignments])
+        save_config_quietly(self._cfg)
+        self.finished.emit(problems)
+
+
+# --------------------------------------------------------------------------- #
 # Application
 # --------------------------------------------------------------------------- #
 class MixerApp:
@@ -366,6 +422,7 @@ class MixerApp:
         self._splash = SplashScreen()
         self._worker: StartupWorker | None = None
         self._window: MainWindow | None = None
+        self._autoapply: DeviceAutoApply | None = None
         self._project: str | None = None   # None = projet par défaut
         self._stopped = False
 
@@ -422,6 +479,29 @@ class MixerApp:
         self._splash.finish(self._window)
         # À partir d'ici, fermer la fenêtre principale quitte l'application
         self._qt.setQuitOnLastWindowClosed(True)
+        self._apply_autoconfig()
+
+    def _apply_autoconfig(self) -> None:
+        """Micro, casque et VB-CABLE choisis dans l'assistant, branchés dans Voicemeeter
+        (la scrutation tourne depuis la création de la fenêtre)."""
+        try:
+            self._autoapply = DeviceAutoApply(self._cfg, self._vm, self._window)
+            self._autoapply.finished.connect(self._on_autoapply)
+            if not self._autoapply.start():
+                self._autoapply = None
+        except Exception:       # un échec ici ne doit jamais fermer la console
+            log.exception("Configuration automatique des périphériques")
+            self._autoapply = None
+
+    def _on_autoapply(self, problems: list) -> None:
+        if not problems or autosetup.has_pending(self._cfg):
+            return                  # tout est branché, ou on réessaiera au prochain démarrage
+        QMessageBox.information(
+            self._window, config.APP_NAME,
+            "Tous les périphériques n'ont pas pu être branchés automatiquement :\n\n"
+            + "\n".join(f"• {problem}" for problem in problems)
+            + "\n\nChoisis-les à la main dans ⚙ Réglages → Audio, ou relance l'assistant "
+              "dans Réglages → Général → « Configuration automatique… ».")
 
     def _on_failed(self, exc: Exception) -> None:
         self._splash.hide()
@@ -616,6 +696,17 @@ def choose_view(cfg: dict, forced: str | None, ask: bool = True) -> str:
     return interfaces.view(ui_cfg)
 
 
+def run_autoconfig(cfg: dict, first_run: bool) -> bool:
+    """Assistant de configuration automatique (avant le démarrage des moteurs).
+    False si le PC redémarre pour terminer une installation : REKA doit alors se fermer."""
+    from ui.autoconfig_wizard import AutoConfigWizard
+
+    wizard = AutoConfigWizard(cfg, first_run=first_run)
+    wizard.exec()
+    save_config_quietly(cfg)
+    return wizard.outcome != AutoConfigWizard.RESTART
+
+
 def save_config_quietly(cfg: dict) -> bool:
     """Sauvegarde la config sans jamais interrompre l'application : un fichier
     verrouillé un instant (antivirus, sauvegarde) ne doit pas fermer REKA."""
@@ -699,6 +790,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--demo", action="store_true")
     parser.add_argument("--host", choices=("reaper", "reka", "flstudio", "apo", "none"))
     parser.add_argument("--setup", action="store_true")
+    parser.add_argument("--autoconfig", action="store_true")
     parser.add_argument("--view", choices=tuple(interfaces.VIEWS))
     parser.add_argument("--selftest", metavar="IMAGE")
     parser.add_argument("--restart", action="store_true")  # relance depuis les réglages
@@ -810,6 +902,9 @@ def run_selftest(app: QApplication, cfg: dict, window: MainWindow, vm, reaper, p
     for widget in (settings, vst, project, splash):
         widget.hide()
 
+    # Assistant de configuration automatique : les trois étapes, avec des périphériques simulés
+    problems.extend(_selftest_autoconfig(report, pump, capture, image))
+
     # Volume par application (moteur simulé) : fenêtre « Apps » de la strip Appels
     apps_strip = next((s for s in window.strips if s.apps is not None), None)
     if apps_strip is None:
@@ -891,6 +986,53 @@ def run_selftest(app: QApplication, cfg: dict, window: MainWindow, vm, reaper, p
     image.with_suffix(".txt").write_text("\n".join(report) + "\n", encoding="utf-8")
     log.info("Auto-test : %s", " | ".join(report))
     return 1 if problems else 0
+
+
+def _selftest_autoconfig(report: list[str], pump, capture, image: Path) -> list[str]:
+    """Assistant de premier lancement : rendu des trois étapes, périphériques virtuels
+    filtrés, noms des boutons enregistrés."""
+    from ui.autoconfig_wizard import AutoConfigWizard
+
+    fake = autosetup.Devices(
+        inputs=(autosetup.Device("Microphone (Blue Yeti)", "in1", True),
+                autosetup.Device("Réseau de microphones (Realtek Audio)", "in2"),
+                autosetup.Device("CABLE Output (VB-Audio Virtual Cable)", "in3")),
+        outputs=(autosetup.Device("Casque (Arctis 7 Game)", "out1", True),
+                 autosetup.Device("Haut-parleurs (Realtek Audio)", "out2"),
+                 autosetup.Device("CABLE Input (VB-Audio Virtual Cable)", "out3"),
+                 autosetup.Device("VoiceMeeter Input (VB-Audio VoiceMeeter VAIO)", "out4")))
+    demo_cfg = config.default_config()
+    wizard = AutoConfigWizard(demo_cfg, first_run=True, devices=fake,
+                              installed=lambda: {"voicemeeter": True, "vbcable": True})
+    problems = []
+    wizard.show()
+    for index, suffix in enumerate(("assistant_1_logiciels", "assistant_2_peripheriques",
+                                    "assistant_3_boutons")):
+        wizard._go(index)
+        pump(0.25)
+        if index == 2:
+            wizard.name_edits[0].setText("Casque")
+            wizard.name_edits[1].setText("Micro")
+            pump(0.1)
+        capture(image.with_name(f"{image.stem}_{suffix}{image.suffix}"), wizard)
+    shown = [wizard.mic_combo.itemText(i) for i in range(wizard.mic_combo.count())] + \
+            [wizard.headphone_combo.itemText(i) for i in range(wizard.headphone_combo.count())]
+    if any(autosetup.is_virtual_device(text) for text in shown):
+        problems.append("assistant : un périphérique virtuel est proposé comme micro ou casque")
+    if wizard.mic_combo.currentData() != "Microphone (Blue Yeti)":
+        problems.append("assistant : le micro par défaut de Windows n'est pas présélectionné")
+    if wizard.headphone_combo.currentData() != "Casque (Arctis 7 Game)":
+        problems.append("assistant : le casque par défaut de Windows n'est pas présélectionné")
+    wizard.accept()
+    saved = autosetup.current_button_names(demo_cfg)
+    if saved != ["Casque", "Micro", "Discord", "Obs"]:
+        problems.append(f"assistant : noms des boutons non enregistrés ({saved})")
+    state = autosetup.settings(demo_cfg)
+    if not (state.get("done") is True and state.get("pending") and state.get("obs_cable")):
+        problems.append("assistant : choix non enregistrés dans la config")
+    report.append("OK  assistant de configuration automatique" if not problems
+                  else "ERREUR assistant de configuration automatique")
+    return problems
 
 
 def _selftest_app_volume(report: list[str]) -> list[str]:
@@ -1017,15 +1159,27 @@ def main() -> int:
     if not cleanup_previous():
         QTimer.singleShot(OLD_EXE_RETRY_MS, cleanup_previous)
 
+    # Une config d'avant l'assistant (déjà réglée) ne le rouvre pas toute seule
+    autosetup.settle_existing_install(cfg)
+
     # Premier lancement (ou --setup) : édition de Voicemeeter et moteur d'effets
     if args.setup or not cfg.get("setup_done", False):
         from ui.setup_dialog import SetupDialog
 
+        first_run = not args.setup and not cfg.get("setup_done", False)
         dialog = SetupDialog(cfg, first_run=not args.setup)
         if not dialog.exec():
             lock.unlock()
             return 0
+        if first_run:
+            autosetup.begin_first_run(cfg)     # reste à faire même si REKA est fermée avant la fin
         save_config_quietly(cfg)
+
+    # Configuration automatique : premier lancement (après le menu des moteurs), ou --autoconfig
+    if args.autoconfig or autosetup.needs_first_run(cfg):
+        if not run_autoconfig(cfg, first_run=autosetup.needs_first_run(cfg)):
+            lock.unlock()
+            return 0                  # le PC redémarre : l'assistant reprendra à l'ouverture de session
     choose_view(cfg, args.view, ask=not args.restart)
 
     mixer = MixerApp(app, cfg, log_path)
