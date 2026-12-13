@@ -94,6 +94,34 @@ indique s'il est installé sur le PC et le délai qu'il ajoute à la voix. On le
 ⚙ → **Général** (*Voicemeeter* / *Effets*, puis **Redémarrer REKA**), ou en lançant
 `REKA.exe --setup`.
 
+### Configuration automatique (assistant du premier lancement)
+
+Juste après ce menu, un assistant en trois étapes prépare le PC. On le rouvre à tout moment
+avec ⚙ → **Général** → *Configuration automatique…* ou `REKA.exe --autoconfig` ; **Passer**
+ne change rien.
+
+1. **Logiciels** : REKA détecte Voicemeeter (l'édition choisie) et **VB-CABLE**. Pour ce qui
+   manque, *Installer ce qui manque* télécharge l'installateur sur `download.vb-audio.com`
+   (adresse relue sur la page officielle de VB-Audio), **vérifie sa signature** (il n'est pas
+   lancé si elle n'est pas celle de VB-Audio), puis le lance en administrateur. Windows demande
+   ton autorisation, parfois de confirmer le pilote ; l'installateur de Voicemeeter ouvre sa
+   fenêtre (clic sur *Install*). VB-Audio demande ensuite de **redémarrer le PC** : le bouton
+   *Redémarrer maintenant* le fait et REKA se relance à l'ouverture de session.
+2. **Micro et casque** : listes des micros et des casques/enceintes **réels** (sans Voicemeeter
+   ni VB-CABLE), le défaut de Windows déjà sélectionné, ou *Ne pas modifier*. REKA les branche
+   dans Voicemeeter au démarrage suivant : micro → entrée 1, casque → sortie A1 ; la case
+   VB-CABLE envoie la sortie du bouton OBS vers `CABLE Input` (OBS capture alors `CABLE Output`).
+   Si un périphérique n'est pas encore visible (PC pas redémarré), REKA réessaie aux trois
+   démarrages suivants, sans jamais défaire un réglage fait à la main entre-temps.
+3. **Noms des boutons** : les quatre boutons d'envoi (Monitor, Mic Out, Discord, Obs) se
+   renomment (12 caractères, deux noms identiques refusés), avec un aperçu des knobs et deux
+   préréglages : *Noms simples* (Casque, Micro, Discord, OBS) et *Noms d'origine*. Seul
+   l'affichage change, pas le son. Les noms s'affichent au redémarrage suivant de REKA.
+
+Limites : VB-CABLE **A+B** et **C+D** (payants) ne s'installent pas ici ; les options
+d'installation silencieuse de VB-CABLE ne sont pas documentées par VB-Audio, donc la fenêtre
+de l'installateur n'est jamais masquée.
+
 | Moteur | Effets | Délai ajouté |
 |---|---|---|
 | **REAPER** | VST2/VST3/CLAP gérés depuis REKA : ajout, bypass, interface, projets | 2 tampons ASIO (insert) + plugins |
@@ -505,6 +533,8 @@ reaper_mixer/
 │   ├── media.py            musique en cours (contrôles média de Windows, WinRT)
 │   ├── pulse_model.py      écran Pulse : onglets, presets, journal, géométrie des câbles
 │   ├── wallpaper.py        fond d'écran de Pulse (copie dans %APPDATA%\REKA)
+│   ├── autosetup.py        configuration automatique : installation de Voicemeeter / VB-CABLE,
+│   │                       micros et casques, noms des boutons (assistant : ui/autoconfig_wizard.py)
 │   └── demo.py             moteurs simulés (--demo, --selftest)
 ├── ui/                     fenêtre, strips, master, knob/fader/VU dessinés, dialogues ;
 │                           pulse_*.py : l'écran Pulse ; view_dialog.py : choix de l'écran

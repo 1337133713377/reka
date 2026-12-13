@@ -65,6 +65,10 @@ LOCAL_KEYS: tuple[tuple[str, str], ...] = (
     ("update", "skipped_build"), ("update", "url"),
     ("discord", "client_secret"), ("discord", "access_token"),
     ("discord", "refresh_token"), ("discord", "token_expires"),
+    # Assistant de configuration automatique : micro, casque et avancement sont ceux de ce PC
+    ("autoconfig", "done"), ("autoconfig", "skipped"), ("autoconfig", "mic"),
+    ("autoconfig", "headphones"), ("autoconfig", "obs_cable"), ("autoconfig", "pending"),
+    ("autoconfig", "attempts"), ("autoconfig", "applied"),
 )
 
 

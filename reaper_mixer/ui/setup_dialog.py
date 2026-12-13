@@ -109,7 +109,9 @@ class SetupDialog(QDialog):
         layout.addLayout(header)
         layout.addWidget(_wrapped(
             "Choisis la version de Voicemeeter à piloter et l'application qui applique les effets "
-            "à tes strips. Tu pourras changer ces choix plus tard dans Réglages → Général.",
+            "à tes strips. Tu pourras changer ces choix plus tard dans Réglages → Général."
+            + (" L'étape suivante installe Voicemeeter et VB-CABLE s'ils manquent, puis règle "
+               "ton micro et ton casque." if first_run else ""),
             DIALOG_WIDTH - 36))
 
         # --- Voicemeeter

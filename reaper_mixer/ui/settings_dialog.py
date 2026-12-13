@@ -439,6 +439,14 @@ class SettingsDialog(QDialog):
         self.restart_button.clicked.connect(self._restart)
         restart_row.addWidget(self.restart_button)
         form.addRow(restart_row)
+        autoconfig_row = QHBoxLayout()
+        autoconfig_row.addWidget(_hint(
+            "Installe Voicemeeter et VB-CABLE s'il en manque, branche ton micro et ton casque, "
+            "renomme les boutons (Monitor, Mic Out…). REKA redémarre ensuite."), 1)
+        self.autoconfig_button = QPushButton("Configuration automatique…")
+        self.autoconfig_button.clicked.connect(self._run_autoconfig)
+        autoconfig_row.addWidget(self.autoconfig_button)
+        form.addRow(autoconfig_row)
 
         self.vm_path = self._path_row(form, "Voicemeeter", "voicemeeter")
         self.reaper_path = self._path_row(form, "REAPER", "reaper")
@@ -1588,6 +1596,17 @@ class SettingsDialog(QDialog):
     def _restart(self) -> None:
         self._save()
         self.restartRequested.emit()
+
+    def _run_autoconfig(self) -> None:
+        """Assistant de configuration automatique ; une fois validé, REKA redémarre : les noms
+        des boutons se lisent à la création de la console, et micro, casque et VB-CABLE sont
+        branchés au démarrage de Voicemeeter."""
+        from ui.autoconfig_wizard import AutoConfigWizard
+
+        wizard = AutoConfigWizard(self._cfg, parent=self)
+        wizard.exec()
+        if wizard.outcome == AutoConfigWizard.FINISHED:
+            self._restart()
 
     def _show_edition(self) -> None:
         chosen = edition(self._cfg)

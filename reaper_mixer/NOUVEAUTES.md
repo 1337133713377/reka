@@ -4,6 +4,18 @@ effets, REAPER, FL Studio ou Equalizer APO. REKA se met ensuite à jour toute se
 
 ## Prochaine version
 
+- **Configuration automatique au premier lancement** : après le choix de l'édition de
+  Voicemeeter, un assistant en trois étapes **installe ce qui manque** (Voicemeeter et
+  **VB-CABLE**, téléchargés sur vb-audio.com, signature vérifiée, lancés en administrateur),
+  te laisse **choisir ton micro et ton casque** (les défauts de Windows sont présélectionnés,
+  les périphériques virtuels sont masqués) et **renommer les quatre boutons d'envoi**
+  (Monitor, Mic Out, Discord, Obs → par exemple Casque, Micro, Discord, OBS), avec un aperçu.
+  Micro et casque sont branchés dans Voicemeeter au démarrage suivant. On le relance dans
+  ⚙ → Général → *Configuration automatique…* ou avec `REKA.exe --autoconfig`.
+  *À confirmer sur un vrai PC Windows* (testé seulement avec des faux et la démo) :
+  l'élévation administrateur, le comportement réel des installateurs de VB-Audio (nom de
+  l'exécutable dans les archives Voicemeeter, options `-i -h` de VB-CABLE qui ne sont pas
+  documentées par VB-Audio), la liste des périphériques, la reprise après redémarrage.
 - **Écran Pulse, au choix** : au lancement, REKA demande sur quel écran s'ouvrir, la console
   habituelle ou l'**écran Pulse**, repris de VoiceConnector. Une seule page : **routing**
   (entrées reliées à Monitor, Mic Out, Discord et Obs par des câbles à tirer ou couper),
