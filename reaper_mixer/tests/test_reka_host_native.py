@@ -104,15 +104,21 @@ def test_real_host_with_real_plugin(qapp, cfg, tmp_path):
         assert _wait(qapp, lambda: len(host.strip_tracks[3].fx) == 1
                      and not host.strip_tracks[3].fx[0].enabled)
 
+        # Le fichier est relu une seule fois : sous Windows, une relecture peut tomber
+        # pendant que REKA le remplace (PermissionError)
+        found = {}
+
         def saved_copy_disabled():
             try:
-                fx = json.loads(host.chains_file.read_text())["strips"][3]["fx"]
+                doc = json.loads(host.chains_file.read_text())
+                fx = doc["strips"][3]["fx"]
             except (OSError, ValueError):
                 return False
+            found["doc"] = doc
             return bool(fx) and fx[0]["enabled"] is False
         host.save_project()
         assert _wait(qapp, saved_copy_disabled)
-        saved = json.loads(host.chains_file.read_text())
+        saved = found["doc"]
         first, copy = saved["strips"][0]["fx"][0], saved["strips"][3]["fx"][0]
         assert first["name"] == "REKA Test Gain" and first["vendor"] == "REKA"
         assert first["uid"] == str(0x524B4731)
