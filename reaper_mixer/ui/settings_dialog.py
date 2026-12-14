@@ -28,13 +28,14 @@ from pathlib import Path
 from PySide6.QtCore import QPointF, QRectF, Qt, QUrl, Signal
 from PySide6.QtGui import (QColor, QConicalGradient, QDesktopServices, QFont, QPainter, QPen,
                            QPixmap)
-from PySide6.QtWidgets import (QAbstractButton, QButtonGroup, QCheckBox, QColorDialog, QDialog,
+from PySide6.QtWidgets import (QAbstractButton, QApplication, QButtonGroup, QCheckBox,
+                               QColorDialog, QDialog,
                                QComboBox, QFileDialog, QFontComboBox, QFormLayout, QGridLayout,
                                QGroupBox, QFrame, QHBoxLayout, QLabel, QMessageBox, QScrollArea,
                                QLineEdit, QPushButton, QRadioButton, QSlider, QTabWidget,
                                QVBoxLayout, QWidget)
 
-from core import backup, config, discord_rpc
+from core import backup, config, discord_rpc, rpp_import
 from core.process_manager import is_blank_project
 from core.effects import HOST_APO, HOST_FLSTUDIO, HOST_REAPER, HOSTS, host_kind
 from core.voicemeeter_ctrl import EDITIONS, edition, strip_map
@@ -461,13 +462,20 @@ class SettingsDialog(QDialog):
         self.import_button = QPushButton("Importer…")
         self.import_button.clicked.connect(self._import_config)
         buttons.addWidget(self.import_button)
+        self.convert_button = QPushButton("Convertir un projet REAPER…")
+        self.convert_button.setToolTip(
+            "Crée un .reka à partir d'un projet REAPER (.rpp) : ses effets VST2 / VST3 et leurs "
+            "réglages passent sur le moteur intégré, sans REAPER.")
+        self.convert_button.clicked.connect(self._convert_project)
+        buttons.addWidget(self.convert_button)
         buttons.addStretch(1)
         box.addLayout(buttons)
         self.backup_status = _hint(
             "Un seul fichier .reka avec tout : thème et couleurs, image d'arrière-plan, noms des "
             "canaux, routing, état de la console et projet REAPER (chaînes d'effets). Pour "
             "changer de PC, réinstaller Windows ou partager tes réglages. Les chemins des "
-            "moteurs et les secrets Discord n'y sont pas.")
+            "moteurs et les secrets Discord n'y sont pas. « Convertir un projet REAPER… » "
+            "crée un .reka pour le moteur intégré avec les effets d'un .rpp.")
         box.addWidget(self.backup_status)
         return group
 
@@ -506,6 +514,58 @@ class SettingsDialog(QDialog):
             f"gardés dans « {backup.PREVIOUS_NAME} », dans le dossier de REKA.\n\nContinuer ?")
         if answer == QMessageBox.StandardButton.Yes:
             self.importRequested.emit(data)
+
+    def _convert_project(self) -> None:
+        current = default_project(self._cfg)
+        start = str(Path(current).parent) if current else str(Path.home())
+        path, _ = QFileDialog.getOpenFileName(self, "Projet REAPER à convertir", start,
+                                              rpp_import.RPP_FILTER)
+        if not path:
+            return
+        name = Path(path).stem + backup.EXTENSION
+        target, _ = QFileDialog.getSaveFileName(self, "Enregistrer le .reka",
+                                                str(Path.home() / name), backup.FILE_FILTER)
+        if target:
+            self.convert_project(path, target)
+
+    def convert_project(self, path: str, target: str, ask_import: bool = True) -> bool:
+        """Projet REAPER `path` → fichier .reka `target` (config actuelle, moteur
+        REKA, chaînes d'effets du projet). Propose ensuite de l'importer."""
+        self._save()                  # réglages en cours de saisie compris
+        self.show_backup_status(True, "Conversion en cours…")
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            saved, conversion = rpp_import.write_reka(self._cfg, Path(path), Path(target))
+        except rpp_import.RppError as exc:
+            self.show_backup_status(False, str(exc))
+            return False
+        finally:
+            QApplication.restoreOverrideCursor()
+        written = Path(target)
+        if written.suffix.lower() != backup.EXTENSION:
+            written = written.with_name(written.name + backup.EXTENSION)
+        self.show_backup_status(True, f"Projet converti dans « {written.name} » : "
+                                      f"{saved.describe()}.")
+        if not ask_import:
+            return True
+        text = (f"{conversion.summary()}\n\nFichier créé : {written}\n\n"
+                "Il s'importe comme une sauvegarde : REKA passe sur le moteur d'effets intégré "
+                "avec ces chaînes d'effets.")
+        if not self._persist:
+            QMessageBox.information(self, "Projet REAPER converti", text)
+            return True
+        answer = QMessageBox.question(
+            self, "Projet REAPER converti",
+            f"{text}\n\nL'importer maintenant ? Tes réglages actuels sont gardés dans "
+            f"« {backup.PREVIOUS_NAME} », puis REKA redémarre.")
+        if answer == QMessageBox.StandardButton.Yes:
+            try:
+                data = backup.read_backup(written)
+            except backup.BackupError as exc:
+                self.show_backup_status(False, str(exc))
+                return True
+            self.importRequested.emit(data)
+        return True
 
     def show_backup_status(self, ok: bool, message: str) -> None:
         self.export_button.setEnabled(True)

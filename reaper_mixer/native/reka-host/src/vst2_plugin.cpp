@@ -98,6 +98,18 @@ public:
         if (data.size() < 4) return false;
         if (std::memcmp(data.data(), kChunkMagic, 4) == 0) {
             std::vector<uint8_t> chunk(data.begin() + 4, data.end());
+            if (!(effect_->flags & vst2::effFlagsProgramChunks) && effect_->numParams > 0 &&
+                chunk.size() == (size_t)effect_->numParams * sizeof(float)) {
+                // Réglages venus d'un projet REAPER : pour un plugin sans « chunk »,
+                // REAPER garde la valeur de chaque paramètre (float, de 0 à 1)
+                for (int32_t i = 0; i < effect_->numParams; ++i) {
+                    float value = 0;
+                    std::memcpy(&value, chunk.data() + i * sizeof(float), sizeof(float));
+                    if (!(value >= 0.0f)) value = 0.0f;     // NaN compris
+                    effect_->setParameter(effect_, i, std::min(value, 1.0f));
+                }
+                return true;
+            }
             dispatch(vst2::effSetChunk, 0, (intptr_t)chunk.size(), chunk.data());
             return true;
         }

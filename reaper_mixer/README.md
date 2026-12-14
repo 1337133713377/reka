@@ -166,6 +166,16 @@ bouton **Autoriser dans Discord** pour réessayer.
 - **Importer…** montre ce que contient le fichier, demande confirmation, remplace les
   réglages puis redémarre REKA. Les réglages d'avant sont gardés dans
   `%APPDATA%\REKA\avant-import.reka`, réimportable pour revenir en arrière.
+- **Convertir un projet REAPER…** transforme un `.rpp` en `.reka` pour le **moteur intégré**
+  (REKA, sans REAPER) : la config actuelle, le moteur « REKA (intégré) » et les effets du
+  projet, piste par piste. Chaque strip reçoit les effets de la piste qui écoute ses canaux
+  Voicemeeter (comme avec le moteur REAPER), sinon ceux de la piste qui porte son nom. Sont
+  repris : les effets **VST2 et VST3** (FX d'entrée puis FX de la piste, conteneurs mis à
+  plat), leurs **réglages**, leur bypass et celui de toute la chaîne. Les effets JS, CLAP, AU
+  et les instruments ne sont pas gérés par le moteur intégré : ils sont listés, pas convertis.
+  Les plugins sont retrouvés par nom de fichier dans les dossiers VST et dans celui de REAPER
+  (ReaEQ, ReaComp…). REKA propose ensuite d'importer le `.reka` tout de suite ; il se partage
+  aussi comme n'importe quelle sauvegarde.
 
 Ce qui est propre au PC n'est ni exporté, ni touché par un import : chemins de Voicemeeter,
 REAPER et FL Studio, taille de la fenêtre, et les secrets Discord. Un fichier `.reka` peut

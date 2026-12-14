@@ -2,6 +2,7 @@
 // (pluginterfaces, licence MIT) : pas besoin du reste du SDK.
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <cstring>
 #include <map>
 #include <mutex>
@@ -61,6 +62,23 @@ std::string uidToHex(const TUID uid) {
         out += digits[((uint8_t)uid[i]) & 15];
     }
     return out;
+}
+
+// Même identifiant écrit « à la COM » (GUID Windows : 3 premiers champs en
+// petit-boutiste), comme le font certains hôtes : un projet importé peut
+// donner l'une ou l'autre forme.
+std::string uidToComHex(const TUID uid) {
+    static const int order[16] = {3, 2, 1, 0, 5, 4, 7, 6, 8, 9, 10, 11, 12, 13, 14, 15};
+    TUID swapped;
+    for (int i = 0; i < 16; ++i) swapped[i] = uid[order[i]];
+    return uidToHex(swapped);
+}
+
+bool sameUid(const TUID uid, const std::string& wanted) {
+    if (wanted.size() != 32) return false;
+    std::string upper = wanted;
+    for (auto& c : upper) c = (char)std::toupper((unsigned char)c);
+    return uidToHex(uid) == upper || uidToComHex(uid) == upper;
 }
 
 // ---------------------------------------------------------------- flux mémoire
@@ -476,7 +494,7 @@ public:
                 PClassInfo info;
                 if (factory_->getClassInfo(i, &info) != kResultOk) continue;
                 if (std::strcmp(info.category, kVstAudioEffectClass) != 0) continue;
-                if (!desc_.uid.empty() && uidToHex(info.cid) != desc_.uid) continue;
+                if (!desc_.uid.empty() && !sameUid(info.cid, desc_.uid)) continue;
                 bool instrument = false;
                 if (factory2) {
                     PClassInfo2 info2;

@@ -4,6 +4,11 @@ effets, REAPER, FL Studio ou Equalizer APO. REKA se met ensuite à jour toute se
 
 ## Prochaine version
 
+- **Projets REAPER → .reka** : ⚙ → Général → **Convertir un projet REAPER…** crée un `.reka`
+  à partir d'un `.rpp`. Les effets VST2 / VST3 de chaque piste, avec leurs réglages et leur
+  bypass, passent sur le **moteur intégré** : plus besoin de REAPER pour garder ton
+  traitement. REKA propose de l'importer tout de suite ; ce qu'il ne peut pas reprendre (JS,
+  CLAP, plugins pas installés) est listé.
 - **Écran Pulse, au choix** : au lancement, REKA demande sur quel écran s'ouvrir, la console
   habituelle ou l'**écran Pulse**, repris de VoiceConnector. Une seule page : **routing**
   (entrées reliées à Monitor, Mic Out, Discord et Obs par des câbles à tirer ou couper),
