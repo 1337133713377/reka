@@ -2,7 +2,7 @@ Télécharge **REKA.exe** et lance-le. Il faut Voicemeeter (Potato ou Banana) et
 effets, REAPER, FL Studio ou Equalizer APO. REKA se met ensuite à jour toute seule (pill
 « Mise à jour » du Master). Pour voir la console sans rien installer : `REKA.exe --demo`.
 
-## Prochaine version
+## 1.0.0
 
 - **Écran Pulse, au choix** : au lancement, REKA demande sur quel écran s'ouvrir, la console
   habituelle ou l'**écran Pulse**, repris de VoiceConnector. Une seule page : **routing**
