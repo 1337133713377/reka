@@ -161,7 +161,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete "$GITHUB_REF_NAME" --yes || true
-          gh release create "$GITHUB_REF_NAME" dist/REKA.exe selftest/console.png \
+          gh release create "$GITHUB_REF_NAME" dist/REKA.exe selftest/console.png ../LICENSE \
             --verify-tag --latest \
             --title "REKA $GITHUB_REF_NAME" \
             --notes-file NOUVEAUTES.md

@@ -1,0 +1,164 @@
+LICENCE DE REKA
+
+Copyright © 2026 Regrettable et Zerka. Tous droits réservés.
+
+REKA désigne ici le code source et tous les fichiers de ce dépôt, les
+exécutables REKA.exe et reka-host.exe, l'interface, les thèmes et les styles,
+le nom « REKA », le logo, les images et la documentation (ensemble : « le
+Logiciel »). Le Logiciel appartient à ses auteurs, Regrettable et Zerka.
+L'écran Pulse, repris de VoiceConnector, un autre logiciel des mêmes
+auteurs, en fait partie.
+
+Le code est public pour qu'on puisse le lire, vérifier ce qu'il fait et
+contribuer. Il n'est PAS sous licence libre (open source) : sauf ce que la
+section 1 autorise, aucun droit n'est accordé.
+
+
+1. CE QUE TU PEUX FAIRE
+
+  a) Télécharger REKA.exe depuis les releases officielles
+     (https://github.com/1337133713377/reka/releases) et l'utiliser
+     gratuitement, sur autant de PC que tu veux, y compris pour un usage
+     commercial (stream monétisé, studio, événement…).
+  b) Lire et étudier le code source, et le compiler pour ton usage personnel.
+  c) Voir et forker ce dépôt sur GitHub, dans la limite de ce que permettent
+     les Conditions d'utilisation de GitHub, pour proposer des modifications à
+     ce dépôt par pull request.
+  d) Partager tes fichiers .reka, des captures d'écran et des vidéos où l'on
+     voit REKA, et le lien vers les releases officielles.
+
+
+2. CE QUI EST INTERDIT SANS L'ACCORD ÉCRIT DES AUTEURS
+
+  a) Copier, reprendre ou adapter tout ou partie du code, de l'interface, des
+     thèmes, des styles, des images ou de la documentation dans un autre
+     logiciel, gratuit ou payant.
+  b) Distribuer le Logiciel, modifié ou non (exécutable ou code source),
+     ailleurs que par les releases officielles, y compris héberger REKA.exe
+     sur un autre site.
+  c) Publier, vendre, louer ou proposer comme service un logiciel dérivé du
+     Logiciel.
+  d) Utiliser le nom « REKA », le logo ou l'identité visuelle de REKA pour un
+     autre logiciel, ou de façon à faire croire qu'une version non officielle
+     vient des auteurs.
+  e) Retirer ou modifier les mentions de copyright et cette licence.
+
+
+3. CONTRIBUTIONS
+
+En proposant une contribution (pull request, correctif, traduction, image…),
+tu garantis qu'elle t'appartient ou que tu as le droit de la donner, et tu
+accordes aux auteurs, gratuitement et pour toujours, le droit de l'utiliser, de
+la modifier et de la distribuer avec le Logiciel, sous cette licence ou sous
+une autre.
+
+
+4. COMPOSANTS TIERS
+
+Les composants suivants ne sont pas couverts par cette licence et restent sous
+la leur :
+
+  - police Inter : SIL Open Font License 1.1 (reaper_mixer/assets/Inter-OFL.txt) ;
+  - Qt for Python (PySide6) : GNU LGPL v3 ;
+  - interfaces VST3 de Steinberg (vst3_pluginterfaces) : licence MIT ;
+  - nlohmann/json : licence MIT ;
+  - bibliothèques Python listées dans reaper_mixer/requirements.txt et
+    PyInstaller : sous leurs licences respectives ;
+  - profils de casques AutoEQ, téléchargés à l'utilisation depuis
+    https://github.com/jaakkopasanen/AutoEq : sous la licence de ce projet.
+
+Voicemeeter, REAPER, FL Studio, Equalizer APO, Discord, VST et les autres
+noms cités sont des marques de leurs propriétaires. REKA n'est affilié à aucun
+d'eux.
+
+
+5. ABSENCE DE GARANTIE
+
+Le Logiciel est fourni « tel quel », sans garantie d'aucune sorte. Dans les
+limites permises par la loi, les auteurs ne sont pas responsables des dommages
+liés à son utilisation (perte de données ou de réglages, coupure du son,
+matériel…).
+
+
+6. FIN DES DROITS
+
+Toute violation de cette licence met fin, automatiquement et sans préavis, aux
+droits accordés à la section 1. Les auteurs peuvent faire retirer toute copie
+non autorisée, notamment par une demande de retrait (DMCA) auprès de
+l'hébergeur.
+
+Pour toute demande d'autorisation : ouvrir une issue sur
+https://github.com/1337133713377/reka/issues
+
+La version française de cette licence fait foi. La traduction anglaise
+ci-dessous est donnée pour information.
+
+
+-------------------------------------------------------------------------------
+
+REKA LICENSE (English translation, for information only)
+
+Copyright © 2026 Regrettable and Zerka. All rights reserved.
+
+REKA here means the source code and every file in this repository, the
+REKA.exe and reka-host.exe executables, the interface, themes and styles, the
+"REKA" name, the logo, the images and the documentation (together: "the
+Software"). The Software belongs to its authors, Regrettable and Zerka.
+The Pulse screen, taken from VoiceConnector, another piece of software by the
+same authors, is part of it.
+
+The code is public so that people can read it, check what it does and
+contribute. It is NOT open source: except for what section 1 allows, no rights
+are granted.
+
+1. WHAT YOU MAY DO
+  a) Download REKA.exe from the official releases
+     (https://github.com/1337133713377/reka/releases) and use it for free, on
+     as many PCs as you like, including for commercial use (monetized
+     streams, studios, events…).
+  b) Read and study the source code, and build it for your own personal use.
+  c) View and fork this repository on GitHub, within the limits of GitHub's
+     Terms of Service, in order to propose changes to this repository through
+     pull requests.
+  d) Share your .reka files, screenshots and videos showing REKA, and the link
+     to the official releases.
+
+2. WHAT IS FORBIDDEN WITHOUT THE AUTHORS' WRITTEN PERMISSION
+  a) Copying, reusing or adapting all or part of the code, interface, themes,
+     styles, images or documentation in another piece of software, free or
+     paid.
+  b) Distributing the Software, modified or not (executable or source code),
+     anywhere other than through the official releases, including hosting
+     REKA.exe on another website.
+  c) Publishing, selling, renting or offering as a service any software
+     derived from the Software.
+  d) Using the "REKA" name, logo or visual identity for other software, or in
+     a way that suggests an unofficial version comes from the authors.
+  e) Removing or altering copyright notices and this license.
+
+3. CONTRIBUTIONS
+By submitting a contribution (pull request, fix, translation, image…), you
+warrant that it is yours or that you have the right to give it, and you grant
+the authors, free of charge and forever, the right to use, modify and
+distribute it with the Software, under this license or any other.
+
+4. THIRD-PARTY COMPONENTS
+The components listed in section 4 of the French version are not covered by
+this license and remain under their own licenses. Voicemeeter, REAPER,
+FL Studio, Equalizer APO, Discord, VST and the other names mentioned are
+trademarks of their respective owners. REKA is not affiliated with any of them.
+
+5. NO WARRANTY
+The Software is provided "as is", without warranty of any kind. To the extent
+permitted by law, the authors are not liable for any damage arising from its
+use (loss of data or settings, audio dropouts, hardware…).
+
+6. TERMINATION
+Any breach of this license automatically and immediately ends the rights
+granted in section 1. The authors may have any unauthorized copy taken down,
+in particular through a takedown (DMCA) request to the host.
+
+For any permission request: open an issue at
+https://github.com/1337133713377/reka/issues
+
+The French version of this license is the authoritative one.

@@ -14,6 +14,7 @@
 [![Téléchargements](https://img.shields.io/github/downloads/1337133713377/reka/total?style=for-the-badge&label=t%C3%A9l%C3%A9chargements&color=3b82f6)](https://github.com/1337133713377/reka/releases)
 [![Build](https://img.shields.io/github/actions/workflow/status/1337133713377/reka/build-windows.yml?branch=main&style=for-the-badge&label=build)](https://github.com/1337133713377/reka/actions)
 ![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?style=for-the-badge)
+[![Licence](https://img.shields.io/badge/licence-tous%20droits%20r%C3%A9serv%C3%A9s-6b7280?style=for-the-badge)](LICENSE)
 
 <br>
 
@@ -25,7 +26,7 @@
 
 <br><br>
 
-[Aperçu](#apercu) · [Démarrer](#demarrer) · [Fonctions](#fonctions) · [Écoute](#ecoute) · [Écran Pulse](#pulse) · [Interface](#interface) · [Thèmes](#themes) · [Discord](#discord) · [Moteurs d'effets](#moteurs) · [Aide](#aide)
+[Aperçu](#apercu) · [Démarrer](#demarrer) · [Fonctions](#fonctions) · [Écoute](#ecoute) · [Écran Pulse](#pulse) · [Interface](#interface) · [Thèmes](#themes) · [Discord](#discord) · [Moteurs d'effets](#moteurs) · [Aide](#aide) · [Licence](#licence)
 
 </div>
 
@@ -284,7 +285,7 @@ processeur. Pour le vrai 7.1 des jeux : *Paramètres son de Windows* → **Voice
 
 ## 🔌 Écran Pulse, au choix
 
-Au lancement, REKA te demande sur quel écran s'ouvrir : la **console REKA** habituelle, ou l'**écran Pulse** (repris de VoiceConnector). Tout tient sur une seule page, avec le style de REKA : même thème, mêmes couleurs, même fond.
+Au lancement, REKA te demande sur quel écran s'ouvrir : la **console REKA** habituelle, ou l'**écran Pulse** (repris de VoiceConnector, notre autre logiciel). Tout tient sur une seule page, avec le style de REKA : même thème, mêmes couleurs, même fond.
 
 <p align="center">
   <img src="docs/ecran-pulse.png" alt="L'écran Pulse : une ligne par entrée avec ses VST, son fader et son VU-mètre, reliée aux sorties par des câbles" width="100%">
@@ -509,6 +510,17 @@ python -m pytest tests       # les tests
 ```
 
 Chaque push construit et teste `REKA.exe` sur GitHub ; pousser un tag `v…` publie une release. L'architecture est décrite dans la [documentation complète](reaper_mixer/README.md#développement).
+
+<a id="licence"></a>
+
+## 📜 Licence
+
+REKA est **gratuit à utiliser**, même pour un stream monétisé, mais il **n'est pas open source** : © 2026 Regrettable et Zerka, tous droits réservés.
+
+- ✅ Télécharger `REKA.exe` depuis les [releases officielles](https://github.com/1337133713377/reka/releases), lire le code, proposer une pull request, partager tes `.reka`.
+- ❌ Reprendre le code, l'interface, les thèmes ou le nom dans un autre logiciel, ou redistribuer REKA (modifié ou non) ailleurs.
+
+Le texte complet est dans [LICENSE](LICENSE). Pour une autorisation, ouvre une [issue](https://github.com/1337133713377/reka/issues).
 
 <br>
 
