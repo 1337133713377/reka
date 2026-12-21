@@ -285,7 +285,7 @@ processeur. Pour le vrai 7.1 des jeux : *Paramètres son de Windows* → **Voice
 
 ## 🔌 Écran Pulse, au choix
 
-Au lancement, REKA te demande sur quel écran s'ouvrir : la **console REKA** habituelle, ou l'**écran Pulse** (repris de VoiceConnector). Tout tient sur une seule page, avec le style de REKA : même thème, mêmes couleurs, même fond.
+Au lancement, REKA te demande sur quel écran s'ouvrir : la **console REKA** habituelle, ou l'**écran Pulse** (repris de VoiceConnector, notre autre logiciel). Tout tient sur une seule page, avec le style de REKA : même thème, mêmes couleurs, même fond.
 
 <p align="center">
   <img src="docs/ecran-pulse.png" alt="L'écran Pulse : une ligne par entrée avec ses VST, son fader et son VU-mètre, reliée aux sorties par des câbles" width="100%">

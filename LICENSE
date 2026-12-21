@@ -6,6 +6,8 @@ REKA désigne ici le code source et tous les fichiers de ce dépôt, les
 exécutables REKA.exe et reka-host.exe, l'interface, les thèmes et les styles,
 le nom « REKA », le logo, les images et la documentation (ensemble : « le
 Logiciel »). Le Logiciel appartient à ses auteurs, Regrettable et Zerka.
+L'écran Pulse, repris de VoiceConnector, un autre logiciel des mêmes
+auteurs, en fait partie.
 
 Le code est public pour qu'on puisse le lire, vérifier ce qu'il fait et
 contribuer. Il n'est PAS sous licence libre (open source) : sauf ce que la
@@ -102,6 +104,8 @@ REKA here means the source code and every file in this repository, the
 REKA.exe and reka-host.exe executables, the interface, themes and styles, the
 "REKA" name, the logo, the images and the documentation (together: "the
 Software"). The Software belongs to its authors, Regrettable and Zerka.
+The Pulse screen, taken from VoiceConnector, another piece of software by the
+same authors, is part of it.
 
 The code is public so that people can read it, check what it does and
 contribute. It is NOT open source: except for what section 1 allows, no rights
