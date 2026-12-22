@@ -10,10 +10,10 @@ import pytest
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QRect
 from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter
 
-from conftest import pump
+from conftest import pump, wait_for
 from core.discord_rpc import (DEFAULT_LINES, LIVE_MUSIC, LIVE_TEXT, LIVE_VST, DiscordClient, DiscordSettings,
                               Presence, live_mode, presence_from_config, shows_music)
-from core.game_mode import NOT_GAMES, Foreground, GameWatcher, is_game
+from core.game_mode import NOT_GAMES, Foreground, GameWatcher, is_game, read_foreground
 from core.media import MediaInfo
 from ui import cover_theme, styles
 from ui.cover_theme import cover_accent
@@ -109,23 +109,20 @@ def test_theme_follows_the_music(qapp, mixer):
     first = styles.GREEN_NEON
     assert first != own and first in qapp.styleSheet()
     window._media.next()
-    pump(qapp, 0.15)
+    assert wait_for(qapp, lambda: styles.GREEN_NEON not in (own, first))
     second = styles.GREEN_NEON
-    assert second not in (own, first)
     # Pause : la pochette est encore affichée, ses couleurs aussi
     window._media.play_pause()
     pump(qapp, 0.1)
     assert styles.GREEN_NEON == second
     # Plus rien ne joue : les couleurs de l'utilisateur reviennent
     window._on_media(None)
-    pump(qapp, 0.15)
-    assert styles.GREEN_NEON == own and styles.current_theme() == "studio"
+    assert wait_for(qapp, lambda: styles.GREEN_NEON == own) and styles.current_theme() == "studio"
     window._on_media(MediaInfo("Noir et blanc", cover=_flat("#888888")))
     pump(qapp, 0.1)
     assert styles.GREEN_NEON == own
     window._on_media(MediaInfo("Rouge", cover=_flat("#d02020")))
-    pump(qapp, 0.1)
-    assert styles.GREEN_NEON != own
+    assert wait_for(qapp, lambda: styles.GREEN_NEON != own)
     # Autre thème choisi pendant ce temps : retenu, et montré dès que l'option est éteinte
     window._cfg["ui"]["theme"] = "nord" if "nord" in styles.PALETTES else "violet"
     window.apply_appearance()
@@ -149,6 +146,7 @@ def test_cover_that_comes_late_does_not_flash(qapp):
     assert blue and not seen                          # à l'allumage, l'appelant réapplique lui-même
     theme.set_cover(b"")                              # titre suivant : pochette pas encore là
     theme.set_cover(_flat("#d02020"))
+    assert wait_for(qapp, lambda: seen)
     pump(qapp, 0.1)
     assert len(seen) == 1 and seen[0] not in (None, blue)
     theme.hold(True)
@@ -156,8 +154,7 @@ def test_cover_that_comes_late_does_not_flash(qapp):
     pump(qapp, 0.06)
     assert len(seen) == 1                             # mode léger : pas de recoloriage
     theme.hold(False)
-    pump(qapp, 0.06)
-    assert len(seen) == 2 and 120 < _hue(seen[1]) < 150
+    assert wait_for(qapp, lambda: len(seen) == 2) and 120 < _hue(seen[1]) < 150
 
 
 def test_music_is_read_even_when_the_player_is_hidden(qapp, mixer, monkeypatch):
@@ -219,16 +216,15 @@ def test_profile_follows_effects_and_music(qapp, mixer):
     window, _vm, reaper = mixer
     window._discord = discord = DemoDiscord()
     reaper.set_chain_enabled(0, True)
-    pump(qapp, 0.05)
+    assert wait_for(qapp, lambda: window.active_effects() > 1)
     count = window.active_effects()
     assert count == sum(fx.enabled for track in reaper.strip_tracks if track for fx in track.fx) > 1
     assert discord.presence.details == f"{count} VST actifs"
     reaper.set_fx_enabled(0, 0, not reaper.strip_tracks[0].fx[0].enabled)
-    pump(qapp, 0.05)
+    assert wait_for(qapp, lambda: window.active_effects() != count)
     assert discord.presence.details == f"{window.active_effects()} VST actifs" != f"{count} VST actifs"
     reaper.set_chain_enabled(0, False)                # chaîne coupée : plus rien d'actif
-    pump(qapp, 0.05)
-    assert window.active_effects() == 0 and discord.presence.details == "Vst"
+    assert wait_for(qapp, lambda: window.active_effects() == 0) and discord.presence.details == "Vst"
     window._cfg["discord"]["live"] = LIVE_MUSIC
     window.apply_discord()
     song = window._media.current
@@ -299,7 +295,6 @@ def test_watcher_reports_changes_only(qapp):
     assert seen == [True, False, True]
     watcher.stop()
     assert seen[-1] is False and not watcher.playing
-    from core.game_mode import read_foreground
     import sys
     if sys.platform == "win32":                       # la vraie fenêtre au premier plan : sans erreur
         read_foreground()
@@ -320,9 +315,10 @@ def test_light_mode_slows_the_display_only(qapp, mixer, monkeypatch):
     window._games.check()
     assert styles.LIGHT_MODE and not styles.animations("reduced")
     drawn.clear()
-    levels = None
-    vm.levels_changed.connect(lambda value: None)
     from core.voicemeeter_ctrl import MixerLevels
+    from ui import main_window
+
+    monkeypatch.setattr(main_window, "LIGHT_DISPLAY_S", 60.0)     # même sur une machine très lente
     levels = MixerLevels(strips=[(-10.0, -10.0)] * 6, master=(-10.0, -10.0))
     window._drawn_at.clear()
     for _ in range(20):                               # vingt relevés d'un coup : un seul dessin
@@ -331,8 +327,7 @@ def test_light_mode_slows_the_display_only(qapp, mixer, monkeypatch):
     assert len(drawn) == 1 and len(spectrum) == 1
     # Les commandes et l'état des strips passent sans attendre
     vm.set_mute(1, True)
-    pump(qapp, 0.15)
-    assert window.strips[1].mute.isChecked()
+    assert wait_for(qapp, window.strips[1].mute.isChecked)
     window.apply_appearance()                         # un réglage changé en jeu ne rallume rien
     assert not styles.animations("reduced") and window._cfg["ui"]["animations"] == "on"
     # Retour sur REKA : tout redevient comme avant

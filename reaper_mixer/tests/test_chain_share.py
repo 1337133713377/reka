@@ -12,7 +12,7 @@ import zipfile
 
 import pytest
 
-from conftest import pump
+from conftest import pump, wait_for
 from core import backup, config
 from core.chain_file import (MISSING, PRESENT, UNKNOWN, UNSUPPORTED, ChainCheck, ChainFile, ChainFileError,
                              ChainFx, default_file_name, file_key, file_name, missing_names,
@@ -245,7 +245,7 @@ def test_apo_shares_a_chain(qapp, cfg, tmp_path):
     chunk = base64.b64encode(b"reglages").decode()
     assert f'VSTPlugin: Library "{comp}" ChunkData "{chunk}"' in text
     host.request_chain(0)
-    pump(qapp, 0.05)
+    assert wait_for(qapp, lambda: replies)
     assert [(fx.file, fx.state) for fx in replies[0].effects] == [("Comp x64.dll", STATE)]
     host.load_chain(0, [ChainFx("VST2", "Comp", file="Comp x64.dll", enabled=False)], replace=True)
     text = (config_dir / "reka.txt").read_text(encoding="utf-8")
@@ -291,8 +291,7 @@ def test_save_then_load_from_the_window(qapp, mixer, tmp_path, monkeypatch):
     window, _vm, reaper = mixer
     names = window.strips[0].fx_names()
     window._chains.save_to(0, tmp_path / "Voix radio.rekafx")
-    pump(qapp, 0.05)
-    assert "« Voix radio » enregistrée" in window.toast.text()
+    assert wait_for(qapp, lambda: "« Voix radio » enregistrée" in window.toast.text())
     chain = read_chain(tmp_path / "Voix radio.rekafx")
     assert len(chain.effects) == len(names)
 
@@ -301,11 +300,10 @@ def test_save_then_load_from_the_window(qapp, mixer, tmp_path, monkeypatch):
     seen = []
     _auto(monkeypatch, seen=seen)
     window._chains.load_from(2, tmp_path / "ami.rekafx")
-    pump(qapp, 0.1)
+    assert wait_for(qapp, lambda: seen and window.strips[2].fx_names() == names[:2])
     warning, button, enabled, rows = seen[0]
     assert "Absent sur ce PC : Clarity Vx (Waves)" in warning and "relance REKA" in warning
     assert button == "Charger 2 effets" and enabled and "absent sur ce PC" in rows[2]
-    assert window.strips[2].fx_names() == names[:2]
     assert "Clarity Vx (Waves)" in window.toast.text()
     # Annulé : rien ne change
     _auto(monkeypatch, accept=False)
@@ -327,8 +325,7 @@ def test_replaced_effects_are_kept_aside(qapp, mixer, tmp_path, monkeypatch):
         '<VST "VST: ReaLimit (Cockos)" realimit.dll 0 "" 1 ""', ">"))], "reaper")
     _auto(monkeypatch, replace=True)
     window._chains.load_from(0, tmp_path / "un.rekafx")
-    pump(qapp, 0.1)
-    assert window.strips[0].fx_names() == ["ReaLimit (Cockos)"]
+    assert wait_for(qapp, lambda: window.strips[0].fx_names() == ["ReaLimit (Cockos)"])
     kept = read_chain(config.app_data_dir() / "avant-chargement.rekafx")
     assert len(kept.effects) == len(names) and "avant-chargement" in window.toast.text()
     # Copie impossible : rien n'est remplacé
@@ -340,12 +337,11 @@ def test_replaced_effects_are_kept_aside(qapp, mixer, tmp_path, monkeypatch):
     monkeypatch.setattr(chain_share, "write_chain", refuse)
     before = window.strips[1].fx_names()
     reaper.load_chain(1, list(kept.effects))
-    pump(qapp, 0.05)
+    assert wait_for(qapp, lambda: len(window.strips[1].fx_names()) == len(before) + len(names))
     current = window.strips[1].fx_names()
-    assert len(current) == len(before) + len(names)
     window._chains.load_from(1, tmp_path / "un.rekafx")
-    pump(qapp, 0.1)
-    assert window.strips[1].fx_names() == current and "Rien n'a été remplacé" in window.toast.text()
+    assert wait_for(qapp, lambda: "Rien n'a été remplacé" in window.toast.text())
+    assert window.strips[1].fx_names() == current
 
 
 def test_dialog_choices(qapp):

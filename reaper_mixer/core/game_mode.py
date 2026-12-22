@@ -124,10 +124,10 @@ class GameWatcher(QObject):
 
     changed = Signal(bool)
 
-    def __init__(self, read: Callable[[], Foreground | None] = read_foreground,
+    def __init__(self, read: Callable[[], Foreground | None] | None = None,
                  parent: QObject | None = None) -> None:
         super().__init__(parent)
-        self._read = read
+        self._read = read or read_foreground
         self._playing = False
         self._failed = False
         self._timer = QTimer(self)
