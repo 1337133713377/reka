@@ -60,7 +60,7 @@ DOWNLOAD_URL = "https://github.com/1337133713377/reka"
 REDIRECT_URI = "http://localhost"        # à déclarer dans l'application Discord (OAuth2)
 TOKEN_URL = "https://discord.com/api/oauth2/token"
 SCOPES = ("rpc", "rpc.voice.read", "rpc.voice.write")
-LARGE_IMAGE = "reka"                     # image « reka » de l'application (Rich Presence → Art Assets)
+LOGO_IMAGE = "reka"                      # image « reka » de l'application (Rich Presence → Art Assets)
 
 OP_HANDSHAKE, OP_FRAME, OP_CLOSE, OP_PING, OP_PONG = range(5)
 HEADER = struct.Struct("<II")            # code de l'opération, taille du JSON
@@ -156,13 +156,15 @@ def shares_music(cfg: dict) -> bool:
 
 
 def presence_from_config(cfg: dict, engines: str = "", start: int = 0, vst: str = "",
-                         media: MediaInfo | None = None) -> "Presence":
+                         media: MediaInfo | None = None, cover: str = "") -> "Presence":
     """Ce que le profil affiche, d'après les réglages.
 
     - Ligne 1 : le texte choisi (discord.details, « Console de mixage audio » si
       elle est vide) et le nombre de VST (`vst`).
     - Ligne 2 : la musique qui joue, sinon le texte choisi (discord.state), sinon
-      les moteurs de la session (`engines`)."""
+      les moteurs de la session (`engines`).
+    - Image : la pochette de l'album qui joue (`cover`, son adresse web) avec le
+      logo de REKA en petit rond, sinon le logo seul."""
     section = cfg.get("discord") or {}
     details = _line(section.get("details") or "") or Presence.details
     if vst and section.get("show_vst", True):
@@ -170,7 +172,8 @@ def presence_from_config(cfg: dict, engines: str = "", start: int = 0, vst: str 
     music = music_label(media) if shares_music(cfg) else ""
     return Presence(details=details,
                     state=music or _line(section.get("state") or "") or engines,
-                    start=start, engines=engines)
+                    start=start, engines=engines, cover=cover if music else "",
+                    album=media.album if music and cover else "")
 
 
 def vst_label(tracks: list) -> str:
@@ -210,13 +213,21 @@ class Presence:
     details: str = "Console de mixage audio"
     state: str = ""
     start: int = 0                # début de la session (secondes Unix) : « depuis 12:34 »
-    engines: str = ""             # moteurs de la session, au survol de l'image
+    engines: str = ""             # moteurs de la session, au survol du logo
+    cover: str = ""               # adresse web de la pochette de l'album
+    album: str = ""               # au survol de la pochette
 
     def activity(self) -> dict:
         about = f"{config.APP_NAME} {config.APP_VERSION}"
+        about = _line(_join(about, self.engines) if self.engines else about)
+        if self.cover:
+            assets = {"large_image": self.cover, "small_image": LOGO_IMAGE, "small_text": about}
+            if _line(self.album):
+                assets["large_text"] = _line(self.album)
+        else:
+            assets = {"large_image": LOGO_IMAGE, "large_text": about}
         activity: dict = {
-            "assets": {"large_image": LARGE_IMAGE,
-                       "large_text": _line(_join(about, self.engines) if self.engines else about)},
+            "assets": assets,
             "buttons": [{"label": f"Télécharger {config.APP_NAME}", "url": DOWNLOAD_URL}],
             "instance": False,
         }

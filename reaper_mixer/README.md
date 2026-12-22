@@ -131,14 +131,18 @@ indique s'il est installé sur le PC et le délai qu'il ajoute à la voix. On le
 passe par un serveur de REKA.
 
 - **Rich Presence** : ton profil affiche « Joue à REKA », depuis combien de temps, les moteurs
-  utilisés (au survol de l'image), un bouton *Télécharger REKA*, et deux lignes :
+  utilisés (au survol du logo), un bouton *Télécharger REKA*, et deux lignes :
   - **Ligne 1** : ton texte et le **nombre de VST** de toutes les strips, « En live · 6 VST », ou
     « 4/6 VST actifs » si certains sont en bypass. Avec le texte d'origine (« Vst »), le nombre
     s'affiche seul. Case *Montrer le nombre de VST*, cochée par défaut.
   - **Ligne 2** : ton texte (« talking » par défaut ; vide, les moteurs utilisés) ou, si tu coches
-    *Montrer la musique en cours*, le morceau qui joue : « ♪ Titre — Artiste ». En pause, ton texte
+    *Montrer la musique en cours…*, le morceau qui joue : « ♪ Titre — Artiste ». En pause, ton texte
     revient. C'est la musique du lecteur du Master (Spotify, Deezer, navigateur…) : le titre d'une
     vidéo s'affiche donc aussi. **Décochée par défaut**, et jamais activée par l'import d'un `.reka`.
+  - **Image** : avec la musique, la **pochette de l'album** et le logo de REKA en petit rond, en
+    bas à droite ; sinon, le logo seul. Discord veut une adresse web, pas l'image de Windows : REKA
+    cherche donc le titre et l'artiste dans le catalogue public de **Deezer** (sans compte, et
+    seulement quand la musique est montrée et Discord ouvert). Morceau inconnu : le logo reste.
 
   Un aperçu montre le résultat en direct. Tes canaux et les noms de tes VST ne sont jamais
   envoyés. Décoche la première case pour tout couper ; l'activité disparaît tout de suite.

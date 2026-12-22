@@ -36,8 +36,10 @@ from shiboken6 import isValid
 
 from core import backup, config, listening
 from core.app_volume import AppVolumeBackend, NullAppVolumes
+from core.cover_art import CoverFinder
 from core.discord_rpc import (TOKEN_KEYS, DiscordBackend, DiscordSettings, DiscordStatus, MuteLink,
-                              Presence, mute_direction, presence_from_config, shares_music, vst_label)
+                              Presence, music_label, mute_direction, presence_from_config, shares_music,
+                              vst_label)
 from core.effects import HOST_APO, HOST_NONE, HOST_REAPER, HOST_REKA
 from core.engine_load import EngineLoadMonitor
 from core.media import MediaBackend, NullMedia
@@ -227,7 +229,7 @@ class MainWindow(QMainWindow):
                  apps: AppVolumeBackend | None = None, updater: UpdateChecker | None = None,
                  media: MediaBackend | None = None, load: EngineLoadMonitor | None = None,
                  discord: DiscordBackend | None = None, listen=None,
-                 parent: QWidget | None = None) -> None:
+                 covers: CoverFinder | None = None, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._cfg = cfg
         self._listen = listen            # écoute au casque (core/listening.ListenController)
@@ -235,6 +237,9 @@ class MainWindow(QMainWindow):
         self._mute_link = MuteLink(mute_direction(cfg))
         self._discord_mute: bool | None = None          # micro de Discord, s'il est synchronisé
         self._started_at = int(time.time())
+        self._covers = covers            # pochettes du profil Discord (None : logo de REKA seul)
+        if covers is not None:
+            covers.found.connect(self._refresh_presence)
         self._presence_timer = QTimer(self)
         self._presence_timer.setSingleShot(True)
         self._presence_timer.setInterval(PRESENCE_DELAY_MS)
@@ -594,14 +599,15 @@ class MainWindow(QMainWindow):
         self.master.media.setVisible(show)
 
     # --------------------------------------------------------------- Discord
-    def _presence(self) -> Presence:
+    def _presence(self, cover: str) -> Presence:
         """Ce que le profil Discord affiche : les deux lignes des réglages, le nombre
-        de VST, la musique en cours et les moteurs de la session, depuis le lancement."""
+        de VST, la musique en cours et sa pochette, les moteurs de la session, depuis
+        le lancement."""
         label = getattr(getattr(self._vm, "edition", None), "label", "Voicemeeter").split(" (")[0]
         if self._reaper.kind != HOST_NONE:
             label += f" · {self._reaper.label}"
         vst = vst_label(self._tracks) if self._reaper_ok else ""     # moteur fermé : nombre inconnu
-        return presence_from_config(self._cfg, label, self._started_at, vst, self._media.current)
+        return presence_from_config(self._cfg, label, self._started_at, vst, self._media.current, cover)
 
     def _queue_presence(self, *_args) -> None:
         """Musique ou VST changés : le profil est mis à jour un instant plus tard, en une fois."""
@@ -609,7 +615,15 @@ class MainWindow(QMainWindow):
             self._presence_timer.start()
 
     def _refresh_presence(self) -> None:
-        self._discord.set_presence(self._presence())
+        # Pochette cherchée en ligne seulement si elle va être montrée : musique partagée, en
+        # lecture, et Discord ouvert. Le morceau et sa pochette partent ensemble.
+        cover = ""
+        if (self._covers is not None and self._discord.status.connected and shares_music(self._cfg)
+                and music_label(self._media.current)):
+            cover = self._covers.lookup(self._media.current)
+            if cover is None:
+                return                    # recherche en cours : rappelé par covers.found
+        self._discord.set_presence(self._presence(cover))
 
     def _mute_strip(self) -> int | None:
         """Strip dont le Muet suit le micro de Discord, ou None (option coupée)."""
@@ -644,6 +658,8 @@ class MainWindow(QMainWindow):
             self._vm.set_mute(index, mute)
 
     def _on_discord_status(self, status: DiscordStatus) -> None:
+        if status.connected:
+            self._queue_presence()        # Discord vient de s'ouvrir : la pochette peut être cherchée
         if not status.voice:
             self._discord_mute = None
             self._mute_link.discord_lost()

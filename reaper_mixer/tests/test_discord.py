@@ -227,7 +227,20 @@ def test_presence_shows_vst_and_music(cfg):
     cfg["discord"]["rich_presence"] = False
     assert not discord_rpc.shares_music(cfg)
 
-    # Les moteurs se lisent au survol de l'image
+    # Pochette de l'album en grand, logo de REKA en petit rond ; sans musique, le logo seul
+    cfg["discord"]["rich_presence"] = True
+    album = MediaInfo("Néons de minuit", "Les Ondes", "Nuit blanche", playing=True)
+    url = "https://images.example/nuit.jpg"
+    presence = discord_rpc.presence_from_config(cfg, "Voicemeeter", 0, "", album, url)
+    assert presence.activity()["assets"] == {
+        "large_image": url, "large_text": "Nuit blanche", "small_image": "reka",
+        "small_text": f"REKA {discord_rpc.config.APP_VERSION} · Voicemeeter"}
+    assert "large_text" not in Presence(cover=url).activity()["assets"]
+    presence = discord_rpc.presence_from_config(cfg, "Voicemeeter", 0, "", None, url)
+    assert presence.activity()["assets"]["large_image"] == "reka"
+    assert "small_image" not in presence.activity()["assets"]
+
+    # Les moteurs se lisent au survol du logo
     activity = Presence(engines="Voicemeeter Potato · REAPER").activity()
     assert activity["assets"]["large_text"].endswith(" · Voicemeeter Potato · REAPER")
 

@@ -1469,7 +1469,8 @@ class SettingsDialog(QDialog):
         self.discord_vst.setChecked(bool(section.get("show_vst", True)))
         self.discord_vst.toggled.connect(lambda on: self._set_discord("show_vst", on))
         box.addWidget(self.discord_vst)
-        self.discord_music = QCheckBox("Montrer la musique en cours (à la place de la ligne 2)")
+        self.discord_music = QCheckBox("Montrer la musique en cours et la pochette de l'album "
+                                       "(à la place de la ligne 2)")
         self.discord_music.setChecked(bool(section.get("show_music", False)))
         self.discord_music.toggled.connect(lambda on: self._set_discord("show_music", on))
         box.addWidget(self.discord_music)
@@ -1482,7 +1483,8 @@ class SettingsDialog(QDialog):
             "Tes amis voient ces deux lignes sous « Joue à REKA », depuis combien de temps, les "
             "moteurs utilisés et un bouton pour la télécharger. La musique vient de Spotify, "
             "Deezer… ou du navigateur : le titre d'une vidéo s'affiche aussi. En pause, la ligne 2 "
-            "revient. Tes canaux et les noms de tes VST ne sont jamais envoyés."))
+            "revient. Pour trouver la pochette, REKA cherche le titre et l'artiste sur Deezer. Tes "
+            "canaux et les noms de tes VST ne sont jamais envoyés."))
         return group
 
     def _show_presence(self, *_args) -> None:
@@ -1493,6 +1495,8 @@ class SettingsDialog(QDialog):
         if shown:
             activity = presence.activity()
             lines = [f"Aperçu : Joue à {config.APP_NAME}", activity.get("details"), activity.get("state")]
+            if presence.cover:
+                lines.append("Image : pochette de l'album, avec le logo REKA en petit")
             self.discord_preview.setText("\n".join(line for line in lines if line))
 
     def _presence_line(self, key: str, text: str, placeholder: str) -> QLineEdit:

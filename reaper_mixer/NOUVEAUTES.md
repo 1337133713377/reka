@@ -6,8 +6,10 @@ effets, REAPER, FL Studio ou Equalizer APO. REKA se met ensuite à jour toute se
 
 - **Discord, profil plus complet** : la Rich Presence montre le **nombre de VST** (« 6 VST », ou
   « 4/6 VST actifs » si certains sont en bypass) et, si tu le demandes, la **musique en cours**
-  (« ♪ Titre — Artiste »). Les moteurs utilisés s'affichent au survol de l'image. Tout se choisit
-  dans ⚙ → Discord, avec un aperçu en direct ; la musique est désactivée au départ.
+  (« ♪ Titre — Artiste ») avec la **pochette de l'album** et le logo de REKA en petit rond. Les
+  moteurs utilisés s'affichent au survol du logo. Tout se choisit dans ⚙ → Discord, avec un aperçu
+  en direct ; la musique est désactivée au départ. La pochette est cherchée sur Deezer, avec le
+  titre et l'artiste.
 - **Renommer les envois** : double-clic sur Monitor, Mic Out, Discord ou Obs, sous son knob, pour
   lui donner le nom que tu veux. Il change sur toutes les strips, sur l'écran Pulse et dans les
   réglages, et part dans l'export `.reka`.
