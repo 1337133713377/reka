@@ -105,6 +105,8 @@
     "rich_presence": true,
     "details": "Vst",
     "state": "talking",
+    "show_vst": true,
+    "show_music": false,
     "mute_sync": false,
     "mute_strip": 0,
     "mute_direction": "both",

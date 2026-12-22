@@ -13,8 +13,9 @@ Le fichier est une archive zip :
                     chaque strip et les réglages de chaque plugin (VST2 / VST3).
 
 Ce qui est propre au PC n'est pas exporté, et n'est pas touché par un import :
-chemins des moteurs, taille de la fenêtre, mise à jour ignorée, et les secrets
-Discord (Client Secret, jetons). Un fichier .reka peut donc être partagé.
+chemins des moteurs, taille de la fenêtre, mise à jour ignorée, les secrets
+Discord (Client Secret, jetons) et l'accord pour montrer sa musique sur Discord.
+Un fichier .reka peut donc être partagé.
 
 Un import ne fait confiance à rien : tailles limitées, seuls les fichiers
 attendus sont lus (jamais d'extraction dans un chemin venu de l'archive), et
@@ -65,6 +66,7 @@ LOCAL_KEYS: tuple[tuple[str, str], ...] = (
     ("update", "skipped_build"), ("update", "url"),
     ("discord", "client_secret"), ("discord", "access_token"),
     ("discord", "refresh_token"), ("discord", "token_expires"),
+    ("discord", "show_music"),        # un .reka partagé ne publie pas la musique de qui l'importe
 )
 
 

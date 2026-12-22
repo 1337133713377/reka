@@ -130,10 +130,18 @@ indique s'il est installé sur le PC et le délai qu'il ajoute à la voix. On le
 ⚙ → **Discord**. REKA parle au client Discord installé sur le PC (son canal local) : rien ne
 passe par un serveur de REKA.
 
-- **Rich Presence** : ton profil affiche « Joue à REKA », deux lignes de texte (*Ligne 1* et
-  *Ligne 2*, « Vst » et « talking » par défaut ; une ligne 2 vide montre les moteurs utilisés,
-  « Voicemeeter Potato · REAPER »), depuis combien de temps, et un bouton *Télécharger REKA*.
-  Rien d'autre n'est envoyé. Décoche la case pour le couper ; l'activité disparaît tout de suite.
+- **Rich Presence** : ton profil affiche « Joue à REKA », depuis combien de temps, les moteurs
+  utilisés (au survol de l'image), un bouton *Télécharger REKA*, et deux lignes :
+  - **Ligne 1** : ton texte et le **nombre de VST** de toutes les strips, « En live · 6 VST », ou
+    « 4/6 VST actifs » si certains sont en bypass. Avec le texte d'origine (« Vst »), le nombre
+    s'affiche seul. Case *Montrer le nombre de VST*, cochée par défaut.
+  - **Ligne 2** : ton texte (« talking » par défaut ; vide, les moteurs utilisés) ou, si tu coches
+    *Montrer la musique en cours*, le morceau qui joue : « ♪ Titre — Artiste ». En pause, ton texte
+    revient. C'est la musique du lecteur du Master (Spotify, Deezer, navigateur…) : le titre d'une
+    vidéo s'affiche donc aussi. **Décochée par défaut**, et jamais activée par l'import d'un `.reka`.
+
+  Un aperçu montre le résultat en direct. Tes canaux et les noms de tes VST ne sont jamais
+  envoyés. Décoche la première case pour tout couper ; l'activité disparaît tout de suite.
 - **Micro synchronisé** : le **Muet** d'un canal (le micro par défaut) et le micro barré de
   Discord se suivent. *Sens* : dans les deux sens, REKA → Discord seulement, ou Discord → REKA
   seulement. Au lancement, c'est l'état de REKA qui est repris (sauf dans le dernier sens).
@@ -179,8 +187,8 @@ bouton **Autoriser dans Discord** pour réessayer.
   aussi comme n'importe quelle sauvegarde.
 
 Ce qui est propre au PC n'est ni exporté, ni touché par un import : chemins de Voicemeeter,
-REAPER et FL Studio, taille de la fenêtre, et les secrets Discord. Un fichier `.reka` peut
-donc être partagé. À l'import :
+REAPER et FL Studio, taille de la fenêtre, les secrets Discord et le choix de montrer sa
+musique sur Discord. Un fichier `.reka` peut donc être partagé. À l'import :
 
 - le projet REAPER est copié dans le dossier de REKA sous le nom « … (importé) » et devient
   le projet par défaut ; ses plugins doivent être installés sur le PC ;

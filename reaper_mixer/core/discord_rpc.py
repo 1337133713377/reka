@@ -8,7 +8,8 @@ Unix ailleurs. Rien ne passe par un serveur de REKA.
 
 - Rich Presence : il suffit de l'identifiant d'une application Discord
   (Application ID) ; celle de REKA est utilisée par défaut. Aucune autorisation
-  n'est demandée.
+  n'est demandée. Elle montre le nombre de VST et, si l'utilisateur le choisit,
+  la musique en cours.
 - Micro synchronisé : Discord réserve la lecture et le réglage du micro aux
   applications qu'il a approuvées, et au propriétaire d'une application (plus
   ses testeurs). Chacun crée donc sa propre application sur
@@ -29,6 +30,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import struct
 import sys
 import threading
@@ -37,12 +39,14 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from collections import deque
 from dataclasses import dataclass
 from typing import Callable
 
 from PySide6.QtCore import QObject, Signal
 
 from core import config
+from core.media import MediaInfo
 
 log = logging.getLogger(__name__)
 
@@ -72,6 +76,9 @@ AUTHORIZE_TIMEOUT_S = 300.0              # l'utilisateur doit cliquer dans Disco
 HTTP_TIMEOUT_S = 10.0
 STOP_JOIN_S = 2.0
 TEXT_MIN, TEXT_MAX = 2, 128              # longueur des lignes d'une activité
+ACTIVITY_BURST, ACTIVITY_WINDOW_S = 5, 20.0   # Discord : 5 activités par 20 s, pas plus
+VST_WORD = "vst"                         # ligne 1 « Vst » (celle d'origine) : remplacée par le nombre
+NOT_VST = re.compile(r"\s*(JS|CLAPi?|AUi?|DXi?|LV2i?)\s*:", re.IGNORECASE)
 
 # Sens de la synchronisation du micro
 BOTH, TO_DISCORD, FROM_DISCORD = "both", "to_discord", "from_discord"
@@ -142,13 +149,52 @@ def mute_direction(cfg: dict) -> str:
     return value if value in DIRECTIONS else BOTH
 
 
-def presence_from_config(cfg: dict, fallback_state: str = "", start: int = 0) -> "Presence":
-    """Les deux lignes choisies dans les réglages (discord.details / discord.state).
-    Une ligne vide reprend le texte d'origine : « Console de mixage audio », et
-    les moteurs de la session (`fallback_state`)."""
+def shares_music(cfg: dict) -> bool:
+    """Musique en cours montrée sur le profil : seulement si l'utilisateur l'a demandé."""
     section = cfg.get("discord") or {}
-    return Presence(details=_line(section.get("details") or "") or Presence.details,
-                    state=_line(section.get("state") or "") or fallback_state, start=start)
+    return bool(section.get("rich_presence", True)) and bool(section.get("show_music", False))
+
+
+def presence_from_config(cfg: dict, engines: str = "", start: int = 0, vst: str = "",
+                         media: MediaInfo | None = None) -> "Presence":
+    """Ce que le profil affiche, d'après les réglages.
+
+    - Ligne 1 : le texte choisi (discord.details, « Console de mixage audio » si
+      elle est vide) et le nombre de VST (`vst`).
+    - Ligne 2 : la musique qui joue, sinon le texte choisi (discord.state), sinon
+      les moteurs de la session (`engines`)."""
+    section = cfg.get("discord") or {}
+    details = _line(section.get("details") or "") or Presence.details
+    if vst and section.get("show_vst", True):
+        details = vst if details.lower() == VST_WORD else _join(details, vst)
+    music = music_label(media) if shares_music(cfg) else ""
+    return Presence(details=details,
+                    state=music or _line(section.get("state") or "") or engines,
+                    start=start, engines=engines)
+
+
+def vst_label(tracks: list) -> str:
+    """« 6 VST », « 4/6 VST actifs » si certains sont en bypass, "" s'il n'y en a pas.
+    `tracks` : la chaîne d'effets de chaque strip (TrackInfo, ou None)."""
+    states = [track.fx_enabled and fx.enabled for track in tracks if track is not None
+              for fx in track.fx if not NOT_VST.match(fx.name)]
+    if not states:
+        return ""
+    active = sum(states)
+    return f"{len(states)} VST" if active == len(states) else f"{active}/{len(states)} VST actifs"
+
+
+def music_label(media: MediaInfo | None) -> str:
+    """« ♪ Titre — Artiste » si un morceau joue, sinon "" (rien, ou en pause)."""
+    if media is None or not media.playing or not media.title:
+        return ""
+    return _line(f"♪ {media.title} — {media.artist}" if media.artist else f"♪ {media.title}")
+
+
+def _join(text: str, suffix: str) -> str:
+    """« texte · suffixe », le texte étant raccourci si l'ensemble est trop long pour Discord."""
+    suffix = f" · {suffix}"
+    return text[:TEXT_MAX - len(suffix)].rstrip() + suffix
 
 
 def _line(text: str) -> str:
@@ -164,11 +210,13 @@ class Presence:
     details: str = "Console de mixage audio"
     state: str = ""
     start: int = 0                # début de la session (secondes Unix) : « depuis 12:34 »
+    engines: str = ""             # moteurs de la session, au survol de l'image
 
     def activity(self) -> dict:
+        about = f"{config.APP_NAME} {config.APP_VERSION}"
         activity: dict = {
             "assets": {"large_image": LARGE_IMAGE,
-                       "large_text": f"{config.APP_NAME} {config.APP_VERSION}"},
+                       "large_text": _line(_join(about, self.engines) if self.engines else about)},
             "buttons": [{"label": f"Télécharger {config.APP_NAME}", "url": DOWNLOAD_URL}],
             "instance": False,
         }
@@ -488,15 +536,21 @@ class DiscordBackend(QObject):
     statusChanged = Signal(object)    # DiscordStatus
     muteChanged = Signal(bool)        # micro de Discord (à la connexion, puis à chaque changement)
     tokensChanged = Signal(object)    # dict à ranger dans la config (vide : jetons oubliés)
+    presenceChanged = Signal(object)  # Presence demandée par REKA (aperçu des réglages)
     available = False
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._status = DiscordStatus()
+        self._presence: Presence | None = None
 
     @property
     def status(self) -> DiscordStatus:
         return self._status
+
+    @property
+    def presence(self) -> Presence | None:
+        return self._presence
 
     def start(self) -> None:
         pass
@@ -508,7 +562,9 @@ class DiscordBackend(QObject):
         pass
 
     def set_presence(self, presence: Presence | None) -> None:
-        pass
+        if presence != self._presence:
+            self._presence = presence
+            self.presenceChanged.emit(presence)
 
     def set_mute(self, mute: bool) -> None:
         pass
@@ -533,7 +589,6 @@ class DemoDiscord(DiscordBackend):
         self._settings = settings or DiscordSettings()
         self._started = False
         self.mute = False
-        self.presence: Presence | None = None
         self.sent: list[bool] = []        # Muets demandés par REKA
 
     def start(self) -> None:
@@ -547,9 +602,6 @@ class DemoDiscord(DiscordBackend):
         self._settings = settings
         if self._started:
             self._refresh()
-
-    def set_presence(self, presence: Presence | None) -> None:
-        self.presence = presence
 
     def set_mute(self, mute: bool) -> None:
         if self._status.voice and mute != self.mute:
@@ -589,11 +641,11 @@ class DiscordClient(DiscordBackend):
         self._lock = threading.Lock()
         self._settings = settings or DiscordSettings()
         self._generation = 0              # augmente quand la connexion doit être refaite
-        self._presence: Presence | None = None
         self._mute_wanted: bool | None = None
         self._tokens = dict(tokens or {})
         self._declined = False            # autorisation refusée : on ne redemande pas tout seul
         self._mute_known: bool | None = None   # (thread) micro de Discord
+        self._activity_times: deque[float] = deque(maxlen=ACTIVITY_BURST)   # (thread) derniers envois
         self._wake = threading.Event()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -627,10 +679,6 @@ class DiscordClient(DiscordBackend):
         if forgotten:
             self.tokensChanged.emit({})
         self._wake.set()
-
-    def set_presence(self, presence: Presence | None) -> None:
-        with self._lock:
-            self._presence = presence
 
     def set_mute(self, mute: bool) -> None:
         with self._lock:
@@ -745,6 +793,12 @@ class DiscordClient(DiscordBackend):
             wanted = self._presence if self._settings.presence else None
         if wanted == sent:
             return sent
+        # Trop d'envois (morceaux passés vite) : seul le dernier état part, dès que Discord
+        # l'accepte. Retirer l'activité n'attend jamais.
+        now, times = time.monotonic(), self._activity_times
+        if wanted is not None and len(times) == ACTIVITY_BURST and now - times[0] < ACTIVITY_WINDOW_S:
+            return sent
+        times.append(now)
         args: dict = {"pid": os.getpid()}
         if wanted is not None:
             args["activity"] = wanted.activity()

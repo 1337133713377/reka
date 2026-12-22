@@ -37,7 +37,7 @@ from shiboken6 import isValid
 from core import backup, config, listening
 from core.app_volume import AppVolumeBackend, NullAppVolumes
 from core.discord_rpc import (TOKEN_KEYS, DiscordBackend, DiscordSettings, DiscordStatus, MuteLink,
-                              Presence, mute_direction, presence_from_config)
+                              Presence, mute_direction, presence_from_config, shares_music, vst_label)
 from core.effects import HOST_APO, HOST_NONE, HOST_REAPER, HOST_REKA
 from core.engine_load import EngineLoadMonitor
 from core.media import MediaBackend, NullMedia
@@ -74,6 +74,7 @@ APP_COUNT_MS = 2000           # nombre d'applications affiché sur les boutons �
 ENGINE_STATE_MS = 2000        # état des boutons Voicemeeter / REAPER (fenêtre affichée ?)
 ENGINE_NAMES = {"voicemeeter": "Voicemeeter", "reaper": "REAPER"}
 MEDIA_RESYNC_MS = 1500        # lecture / pause : état relu si l'application n'a pas réagi
+PRESENCE_DELAY_MS = 1000      # profil Discord : changements regroupés (morceau suivant, VST ajoutés…)
 MEASURE_WINDOW_MS = 2500      # mesure d'un plugin : durée de chaque relevé (avec, puis sans)
 MEASURE_SETTLE_MS = 500       # … et pause après sa désactivation
 UPDATE_FIRST_CHECK_MS = 8000  # première vérification des mises à jour après l'ouverture
@@ -234,6 +235,10 @@ class MainWindow(QMainWindow):
         self._mute_link = MuteLink(mute_direction(cfg))
         self._discord_mute: bool | None = None          # micro de Discord, s'il est synchronisé
         self._started_at = int(time.time())
+        self._presence_timer = QTimer(self)
+        self._presence_timer.setSingleShot(True)
+        self._presence_timer.setInterval(PRESENCE_DELAY_MS)
+        self._presence_timer.timeout.connect(self._refresh_presence)
         self._keep_state = False         # config importée : l'état de la console n'y est plus écrit
         self._load = load                # charge CPU / GPU du moteur d'effets (None : pas mesurée)
         self._fx_costs: dict[str, float] = {}   # charge mesurée par plugin (% d'un cœur)
@@ -306,6 +311,7 @@ class MainWindow(QMainWindow):
         self.master.media.nextRequested.connect(self._media.next)
         self.master.media.playPauseRequested.connect(self._on_media_play)
         self._media.changed.connect(self.master.media.set_info)
+        self._media.changed.connect(self._queue_presence)
         # REAPER seulement s'il applique les effets (FL Studio / APO : bouton Projet)
         self.master.set_engines([(key, ENGINE_NAMES[key]) for key in ("voicemeeter", "reaper")
                                  if key == "voicemeeter" or reaper.kind == HOST_REAPER])
@@ -354,7 +360,7 @@ class MainWindow(QMainWindow):
         self._discord.muteChanged.connect(self._on_discord_mute)
         self._discord.statusChanged.connect(self._on_discord_status)
         self._discord.tokensChanged.connect(self._on_discord_tokens)
-        self._discord.set_presence(self._presence())
+        self._refresh_presence()
         self._discord.start()
 
         # Volume par application : nombre d'applications sur chaque bouton « Apps »
@@ -477,6 +483,7 @@ class MainWindow(QMainWindow):
         self._show_fx_costs()
         self.update_inserts()
         self._pulse_call("on_tracks", self._tracks)
+        self._queue_presence()
 
     def _on_vm_connection(self, ok: bool) -> None:
         self._vm_ok = ok
@@ -575,23 +582,34 @@ class MainWindow(QMainWindow):
 
     def _update_media(self) -> None:
         """Lecteur du Master : affiché si les contrôles média répondent et si
-        l'option est active (réglages → Apparence)."""
+        l'option est active (réglages → Apparence). La musique est aussi suivie,
+        lecteur caché, si elle est montrée sur le profil Discord."""
         show = self._media.available and bool(self._cfg.get("ui", {}).get("show_media", True))
-        if show:
+        if show or (self._media.available and shares_music(self._cfg)):
             self._media.start()
-            self.master.media.set_info(self._media.current)
         else:
             self._media.stop()
+        if show:
+            self.master.media.set_info(self._media.current)
         self.master.media.setVisible(show)
 
     # --------------------------------------------------------------- Discord
     def _presence(self) -> Presence:
-        """Ce que le profil Discord affiche : les deux lignes des réglages (une
-        ligne 2 vide montre les moteurs de la session), depuis le lancement."""
+        """Ce que le profil Discord affiche : les deux lignes des réglages, le nombre
+        de VST, la musique en cours et les moteurs de la session, depuis le lancement."""
         label = getattr(getattr(self._vm, "edition", None), "label", "Voicemeeter").split(" (")[0]
         if self._reaper.kind != HOST_NONE:
             label += f" · {self._reaper.label}"
-        return presence_from_config(self._cfg, label, self._started_at)
+        vst = vst_label(self._tracks) if self._reaper_ok else ""     # moteur fermé : nombre inconnu
+        return presence_from_config(self._cfg, label, self._started_at, vst, self._media.current)
+
+    def _queue_presence(self, *_args) -> None:
+        """Musique ou VST changés : le profil est mis à jour un instant plus tard, en une fois."""
+        if not self._presence_timer.isActive():
+            self._presence_timer.start()
+
+    def _refresh_presence(self) -> None:
+        self._discord.set_presence(self._presence())
 
     def _mute_strip(self) -> int | None:
         """Strip dont le Muet suit le micro de Discord, ou None (option coupée)."""
@@ -639,8 +657,9 @@ class MainWindow(QMainWindow):
 
     def apply_discord(self) -> None:
         """Réglages Discord modifiés : appliqués tout de suite."""
+        self._update_media()              # la musique est suivie si le profil la montre
         self._discord.configure(DiscordSettings.from_config(self._cfg))
-        self._discord.set_presence(self._presence())
+        self._refresh_presence()
         # Canal ou sens changé : les deux états sont comparés de nouveau
         self._mute_link.reset(mute_direction(self._cfg))
         if self._params is not None:

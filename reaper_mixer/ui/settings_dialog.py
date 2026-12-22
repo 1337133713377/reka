@@ -372,6 +372,7 @@ class SettingsDialog(QDialog):
             vm.request_devices()
         if discord is not None:
             discord.statusChanged.connect(self._show_discord_status)
+            discord.presenceChanged.connect(self._show_presence)
         self._show_discord_status(discord.status if discord is not None else None)
 
     @staticmethod
@@ -1446,6 +1447,7 @@ class SettingsDialog(QDialog):
             self._discord_cfg()[key] = value
             self.discordChanged.emit()
             self._show_discord_status(self._discord.status if self._discord is not None else None)
+            self._show_presence()
 
     def _presence_group(self) -> QGroupBox:
         group = QGroupBox("Rich Presence")
@@ -1463,10 +1465,35 @@ class SettingsDialog(QDialog):
                                                  "Les moteurs utilisés (Voicemeeter · REAPER)")
         form.addRow("Ligne 2", self.discord_state)
         box.addLayout(form)
+        self.discord_vst = QCheckBox("Montrer le nombre de VST (ligne 1)")
+        self.discord_vst.setChecked(bool(section.get("show_vst", True)))
+        self.discord_vst.toggled.connect(lambda on: self._set_discord("show_vst", on))
+        box.addWidget(self.discord_vst)
+        self.discord_music = QCheckBox("Montrer la musique en cours (à la place de la ligne 2)")
+        self.discord_music.setChecked(bool(section.get("show_music", False)))
+        self.discord_music.toggled.connect(lambda on: self._set_discord("show_music", on))
+        box.addWidget(self.discord_music)
+        self.discord_preview = QLabel()
+        self.discord_preview.setTextFormat(Qt.TextFormat.PlainText)    # titres affichés tels quels
+        self.discord_preview.setWordWrap(True)
+        box.addWidget(self.discord_preview)
+        self._show_presence()
         box.addWidget(_hint(
-            "Tes amis voient ces deux lignes sous « Joue à REKA », depuis combien de temps, et un "
-            "bouton pour la télécharger. Rien d'autre n'est envoyé : ni tes canaux, ni ta musique."))
+            "Tes amis voient ces deux lignes sous « Joue à REKA », depuis combien de temps, les "
+            "moteurs utilisés et un bouton pour la télécharger. La musique vient de Spotify, "
+            "Deezer… ou du navigateur : le titre d'une vidéo s'affiche aussi. En pause, la ligne 2 "
+            "revient. Tes canaux et les noms de tes VST ne sont jamais envoyés."))
         return group
+
+    def _show_presence(self, *_args) -> None:
+        """Aperçu, en direct, de ce que le profil Discord affiche."""
+        presence = self._discord.presence if self._discord is not None else None
+        shown = presence is not None and bool(self._discord_cfg().get("rich_presence", True))
+        self.discord_preview.setVisible(shown)
+        if shown:
+            activity = presence.activity()
+            lines = [f"Aperçu : Joue à {config.APP_NAME}", activity.get("details"), activity.get("state")]
+            self.discord_preview.setText("\n".join(line for line in lines if line))
 
     def _presence_line(self, key: str, text: str, placeholder: str) -> QLineEdit:
         edit = QLineEdit(text)
@@ -1784,7 +1811,8 @@ class SettingsDialog(QDialog):
         if self._has_devices:
             connections.append((self._vm.devices_changed, self._show_devices))
         if self._discord is not None:
-            connections.append((self._discord.statusChanged, self._show_discord_status))
+            connections += [(self._discord.statusChanged, self._show_discord_status),
+                            (self._discord.presenceChanged, self._show_presence)]
         if self._reaper is not None:
             connections += [(self._reaper.device_changed, self._show_device),
                             (self._reaper.project_changed, self._show_project)]
