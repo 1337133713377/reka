@@ -63,7 +63,8 @@ sur son insert (désactivable dans ⚙ → Options).
 | Élément | Action |
 |---|---|
 | Fader | glisser (Maj = fin), molette, double-clic = 0 dB ; de -60 à +12 dB, comme Voicemeeter |
-| Knobs Monitor / Mic Out / Discord / Obs | clic = envoi on/off vers A1 / B1 / B2 / A2, glisser ou molette = niveau d'envoi, par pas de 0,5 dB |
+| Knobs Monitor / Mic Out / Discord / Obs | clic = envoi on/off vers A1 / B1 / B2 / A2, glisser ou molette = niveau d'envoi, par pas de 0,5 dB (le nom affiche le pourcentage de la course pendant le réglage), clic droit = 0 dB |
+| Nom d'un envoi (sous son knob) | double-clic ou clic droit pour renommer, 16 caractères au plus ; Entrée ou clic ailleurs valide, Échap annule. Le nom désigne le bus : il change sur toutes les strips, l'écran Pulse et les réglages (`voicemeeter.routing`) |
 | Intellipan (carré au petit cube rouge) | glisser le cube = régler, double-clic = neutre, clic sur le titre ou clic droit = mode |
 | Bouton Apps (strips virtuelles) | volume, mute et niveau de chaque application qui joue sur la strip |
 | Pill « Mise à jour » (Master) | apparaît quand une nouvelle version est en ligne ; clic pour l'installer |

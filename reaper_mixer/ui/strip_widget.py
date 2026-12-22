@@ -19,18 +19,18 @@ from __future__ import annotations
 
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
-from PySide6.QtWidgets import (QAbstractButton, QFrame, QGridLayout, QHBoxLayout, QLabel,
-                               QLineEdit, QMenu, QPushButton, QScrollArea, QSizePolicy,
-                               QStackedLayout, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QAbstractButton, QFrame, QHBoxLayout, QLabel, QPushButton,
+                               QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
 from shiboken6 import delete as delete_now
 
 from core.reaper_ctrl import TrackInfo
 from core.voicemeeter_ctrl import StripParams
 from ui import decor, interfaces, styles
+from ui.editable_label import EditableLabel
 from ui.fader import Fader, format_db
 from ui.fx_pill import PILL_HEIGHT, FxPill, decode_fx
 from ui.intellipan import PAD_HEIGHT, IntelliPad
-from ui.knob import Knob
+from ui.knob_grid import KnobGrid
 from ui.spectrum import SPECTRUM_HEIGHT, SpectrumView
 from ui.vu_meter import ClipLed, VuMeter
 
@@ -547,69 +547,6 @@ class FxSection(QFrame):
         self.latency_label.show()
 
 
-class EditableLabel(QWidget):
-    """Label centré ; double-clic pour le renommer (Entrée valide, Échap annule)."""
-
-    edited = Signal(str)
-
-    def __init__(self, text: str, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self._label = QLabel(text)
-        self._label.setObjectName("stripName")
-        self._label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._label.setToolTip("Double-clic ou clic droit pour renommer")
-        self._edit = QLineEdit(text)
-        self._edit.setObjectName("stripNameEdit")
-        self._edit.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._edit.setMaxLength(30)
-        self._edit.editingFinished.connect(self._commit)
-        self._stack = QStackedLayout(self)
-        self._stack.setContentsMargins(0, 0, 0, 0)
-        self._stack.addWidget(self._label)
-        self._stack.addWidget(self._edit)
-
-    def text(self) -> str:
-        return self._label.text()
-
-    def setText(self, text: str) -> None:  # noqa: N802
-        self._label.setText(text)
-
-    def set_color(self, value: str | None) -> None:
-        """Couleur du nom (None : celle du thème)."""
-        sheet = f"QLabel#stripName {{ color: {value}; }}" if value else ""
-        if self._label.styleSheet() != sheet:
-            self._label.setStyleSheet(sheet)
-
-    def mouseDoubleClickEvent(self, _event) -> None:  # noqa: N802
-        self.start_editing()
-
-    def contextMenuEvent(self, event) -> None:  # noqa: N802
-        menu = QMenu(self)
-        menu.addAction("Renommer le canal…", self.start_editing)
-        menu.exec(event.globalPos())
-
-    def start_editing(self) -> None:
-        self._edit.setText(self._label.text())
-        self._stack.setCurrentWidget(self._edit)
-        self._edit.setFocus()
-        self._edit.selectAll()
-
-    def keyPressEvent(self, event) -> None:  # noqa: N802
-        # Échap remonte du QLineEdit jusqu'ici : on annule sans valider
-        if event.key() == Qt.Key.Key_Escape:
-            self._stack.setCurrentWidget(self._label)
-        super().keyPressEvent(event)
-
-    def _commit(self) -> None:
-        if self._stack.currentWidget() is not self._edit:
-            return
-        self._stack.setCurrentWidget(self._label)
-        text = self._edit.text().strip()
-        if text and text != self._label.text():
-            self._label.setText(text)
-            self.edited.emit(text)
-
-
 # --------------------------------------------------------------------------- #
 # Strip
 # --------------------------------------------------------------------------- #
@@ -618,6 +555,7 @@ class StripWidget(QFrame):
     muteToggled = Signal(int, bool)
     routeToggled = Signal(int, int, bool)
     sendChanged = Signal(int, int, float)
+    routeRenamed = Signal(int, str)              # (envoi, nom) : le même pour tous les canaux
     renamed = Signal(int, str)
     chainToggled = Signal(int, bool)
     fxAddRequested = Signal(int)
@@ -722,28 +660,13 @@ class StripWidget(QFrame):
             lambda strip, i, gap, copy: self.fxMoveRequested.emit(strip, i, self.index, gap, copy))
         return section
 
-    def _build_routing_section(self, labels: list[str]) -> QFrame:
-        section = make_section()
-        section.setParent(self)
+    def _build_routing_section(self, labels: list[str]) -> KnobGrid:
+        section = KnobGrid(labels, ROUTING_KNOB, self._sends_adjustable, self)
         section.setFixedHeight(ROUTING_SECTION_HEIGHT)
-        grid = QGridLayout(section)
-        grid.setContentsMargins(4, 6, 4, 4)
-        grid.setHorizontalSpacing(2)
-        grid.setVerticalSpacing(0)
-        self.knobs: list[Knob] = []
-        for route, label_text in enumerate(labels):
-            cell = QVBoxLayout()
-            cell.setSpacing(0)
-            knob = Knob(diameter=ROUTING_KNOB, checkable=True, adjustable=self._sends_adjustable)
-            knob.toggled.connect(lambda on, r=route: self.routeToggled.emit(self.index, r, on))
-            knob.valueChanged.connect(lambda db, r=route: self.sendChanged.emit(self.index, r, db))
-            label = QLabel(label_text)
-            label.setObjectName("knobLabel")
-            label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            cell.addWidget(knob, 0, Qt.AlignmentFlag.AlignHCenter)
-            cell.addWidget(label)
-            grid.addLayout(cell, route // 2, route % 2)
-            self.knobs.append(knob)
+        section.toggled.connect(lambda route, on: self.routeToggled.emit(self.index, route, on))
+        section.valueChanged.connect(lambda route, db: self.sendChanged.emit(self.index, route, db))
+        section.renamed.connect(self.routeRenamed)
+        self.knobs = section.knobs
         return section
 
     def _build_pad_section(self, modes: tuple[str, ...], physical: bool,
@@ -969,6 +892,9 @@ class StripWidget(QFrame):
 
     def fx_name(self, fx_index: int) -> str:
         return self.fx_section.fx_name(fx_index)
+
+    def set_route_name(self, route: int, name: str) -> None:
+        self.routing_section.set_name(route, name)
 
     def strip_name(self) -> str:
         return self.name.text()

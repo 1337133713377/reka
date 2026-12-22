@@ -2,6 +2,16 @@ Télécharge **REKA.exe** et lance-le. Il faut Voicemeeter (Potato ou Banana) et
 effets, REAPER, FL Studio ou Equalizer APO. REKA se met ensuite à jour toute seule (pill
 « Mise à jour » du Master). Pour voir la console sans rien installer : `REKA.exe --demo`.
 
+## Prochaine version
+
+- **Renommer les envois** : double-clic sur Monitor, Mic Out, Discord ou Obs, sous son knob, pour
+  lui donner le nom que tu veux. Il change sur toutes les strips, sur l'écran Pulse et dans les
+  réglages, et part dans l'export `.reka`.
+- **Knobs d'envoi** : le pourcentage s'affiche à la place du nom pendant le réglage, et un clic
+  droit remet l'envoi à 0 dB.
+- **Corrigé** : en renommant un canal, Échap annule vraiment (le nom tapé était gardé), et un clic
+  n'importe où dans la fenêtre valide.
+
 ## 1.0.0
 
 - **Projets REAPER → .reka** : ⚙ → Général → **Convertir un projet REAPER…** crée un `.reka`
