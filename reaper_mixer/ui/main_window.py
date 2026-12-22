@@ -410,6 +410,7 @@ class MainWindow(QMainWindow):
         strip.padModeChanged.connect(self._on_pad_mode)
         strip.appsRequested.connect(self.open_app_mixer)
         strip.renamed.connect(self._on_renamed)
+        strip.routeRenamed.connect(self._on_route_renamed)
         strip.chainToggled.connect(reaper.set_chain_enabled)
         strip.fxAddRequested.connect(self.add_effect)
         strip.fxOpenRequested.connect(self._open_effect)
@@ -844,6 +845,17 @@ class MainWindow(QMainWindow):
         self._vm.set_label(index, name)
         self._save_config()
         self._pulse_call("on_renamed", index, name)
+
+    def _on_route_renamed(self, route: int, name: str) -> None:
+        """Nom d'un envoi (Monitor, Mic Out…) : il désigne un bus, le même pour tous
+        les canaux ; la config, chaque strip et les sorties de Pulse le reprennent."""
+        routing = self._cfg.setdefault("voicemeeter", {}).setdefault(
+            "routing", [dict(default) for default in DEFAULT_ROUTING])
+        routing[route]["label"] = name
+        for strip in self.strips:
+            strip.set_route_name(route, name)
+        self._save_config()
+        self._pulse_call("rebuild")
 
     def add_effect(self, index: int) -> None:
         strip, host = self.strips[index], self._reaper

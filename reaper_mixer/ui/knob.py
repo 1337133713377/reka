@@ -2,12 +2,13 @@
 Knob circulaire custom (paintEvent, antialiasé).
 
 - Strips : clic = routing on/off vers le bus, glisser verticalement = niveau
-  d'envoi vers ce bus (Maj = réglage fin), molette = idem.
+  d'envoi vers ce bus (Maj = réglage fin), molette = idem, clic droit = 0 dB.
 - Master (casque) : pas de bascule ; le dessin suit la valeur avec une
   interpolation douce, y compris pendant le glisser.
 
 Valeurs par pas de 0,5 dB (glisser comme molette : un cran = 0,5 dB). Course
-de 270° (vide en bas), même loi dB que les faders : 0 dB = butée haute.
+de 270° (vide en bas), même loi dB que les faders : 0 % = -60 dB, 0 dB = 85 %,
+100 % = +12 dB.
 """
 
 from __future__ import annotations
@@ -85,6 +86,10 @@ class Knob(QWidget):
     # ------------------------------------------------------------------ API
     def value(self) -> float:
         return self._value
+
+    def percent(self) -> int:
+        """Valeur en pourcentage de la course (0 = -60 dB, 100 = +12 dB)."""
+        return round(_position(self._value) * 100)
 
     def diameter(self) -> int:
         return self._diameter
@@ -431,6 +436,8 @@ class Knob(QWidget):
 
     # ------------------------------------------------------------ interaction
     def mousePressEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.RightButton and self._checkable and not self._dragging:
+            self._reset()
         if event.button() != Qt.MouseButton.LeftButton:
             return
         self._dragging, self._moved = True, False
@@ -459,8 +466,16 @@ class Knob(QWidget):
             self.update()
             self.toggled.emit(self._active)
 
+    def _reset(self) -> None:
+        """Knob d'envoi : retour à la valeur par défaut (0 dB), sans toucher au on/off."""
+        if self._adjustable:
+            self._wheel_delta = 0
+            self._wheel_until = time.monotonic() + WHEEL_HOLD_S     # relectures antérieures ignorées
+            self._user_set(self._default)
+
     def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802
-        # Sur un knob de routing, le double-clic serait aussi deux bascules : réservé au master
+        # Sur un knob de routing, le double-clic serait aussi deux bascules : réservé au
+        # master (envois : clic droit)
         if not self._checkable and event.button() == Qt.MouseButton.LeftButton:
             self._user_set(self._default)
 
@@ -517,4 +532,4 @@ class Knob(QWidget):
         if not self._adjustable:
             self.setToolTip(("Envoi activé" if self._active else "Envoi coupé") + " · clic pour basculer")
             return
-        self.setToolTip(f"{format_db(self._value)} dB{state}")
+        self.setToolTip(f"{format_db(self._value)} dB ({self.percent()} %){state}")

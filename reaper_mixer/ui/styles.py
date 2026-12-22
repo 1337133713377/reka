@@ -1047,6 +1047,16 @@ QLineEdit#stripNameEdit {{
     padding: 1px 4px;
     selection-background-color: {GREEN_DIM};
 }}
+QLineEdit#knobLabelEdit {{
+    background: {BG_COLUMN};
+    border: none;
+    border-radius: {r(3)};
+    color: {TEXT_PRIMARY};
+    font-size: 10px;
+    font-weight: 500;
+    padding: 0px;
+    selection-background-color: {GREEN_DIM};
+}}
 QLabel#masterTitle {{
     color: {TEXT_PRIMARY};
     font-size: 18px;

@@ -226,7 +226,8 @@ Et juste en dessous, le **tampon audio** : plus il est petit, plus ta voix arriv
 | Élément | Geste |
 |---|---|
 | **Fader** | glisser (<kbd>Maj</kbd> = précis) · molette · double-clic = 0 dB |
-| **Knob d'envoi** | clic = on/off · glisser ou molette = niveau |
+| **Knob d'envoi** | clic = on/off · glisser ou molette = niveau · clic droit = 0 dB |
+| **Nom d'un envoi** (Monitor, Mic Out…) | double-clic = renommer, sur toutes les strips |
 | **Intellipan** (carré au cube rouge) | glisser le cube · double-clic = neutre · clic sur le titre = changer de mode |
 | **Muet** | coupe la strip |
 | **Apps** (strips virtuelles) | volume et mute de chaque application |
