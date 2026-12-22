@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QHBoxLayout, QInputDi
 
 from core import config, wallpaper
 from core import pulse_model as pm
+from core.discord_rpc import live_mode
 from core.voicemeeter_ctrl import MixerLevels, MixerParams
 from core.effects import HOST_NONE
 from core.process_manager import is_blank_project
@@ -607,6 +608,14 @@ class PulseView(QWidget):
         self._w._save_config()
         self._w.apply_appearance()
 
+    def set_discord_option(self, key: str, value) -> None:
+        """Profil Discord (Rich Presence, ce qu'il montre) : enregistré et envoyé tout de suite."""
+        self.set_option("discord", key, value)
+        self._w.apply_discord()
+
+    def discord_live(self) -> str:
+        return live_mode(self._cfg)
+
     def set_engine_option(self, section: str, key: str, value) -> None:
         """Une option des moteurs (insert automatique, piste REAPER…) : enregistrée, puis les effets sont
         recalculés comme le fait la fenêtre des réglages complets."""
@@ -746,6 +755,21 @@ class PulseView(QWidget):
         if 0 <= index < len(self._w.strips):
             self._w.add_effect(index)
 
+    def fx_save_chain(self, index: int) -> None:
+        """Effets de l'entrée enregistrés dans un fichier à partager."""
+        self._w.save_chain(index)
+
+    def fx_load_chain(self, index: int) -> None:
+        self._w.load_chain(index)
+
+    def _chain_abilities(self, index: int) -> tuple[bool, bool] | None:
+        """Chaîne d'effets de l'entrée : (enregistrable, chargeable) ; None si le moteur ne sait pas."""
+        if not getattr(self.host, "can_share_chain", False):
+            return None
+        track = self._tracks[index] if 0 <= index < len(self._tracks) else None
+        ready = bool(self._w._reaper_ok)
+        return ready and bool(track is not None and track.fx), ready
+
     def fx_menu(self, index: int, fx_index: int, pos) -> None:
         track = self._tracks[index] if 0 <= index < len(self._tracks) else None
         rows = pm.fx_rows(track)
@@ -842,7 +866,7 @@ class PulseView(QWidget):
         key = pw.run_menu(self, pm.strip_menu(
             self._name(index), bool(strip and strip.mute), solo, routes,
             pan=bool(strip is not None and self.ctx.pan and strip.pad("pan") is not None),
-            routing=self.ctx.routing), pos)
+            routing=self.ctx.routing, chain=self._chain_abilities(index)), pos)
         if key:
             self._strip_action(index, key)
 
@@ -861,6 +885,10 @@ class PulseView(QWidget):
             self.set_route(index, arg, not (arg < len(strip.routes) and strip.routes[arg]))
         elif action == "cut_all":
             self.cut_strip(index)
+        elif action == "save_chain":
+            self.fx_save_chain(index)
+        elif action == "load_chain":
+            self.fx_load_chain(index)
         elif action == "rename":
             self.rename(index)
 

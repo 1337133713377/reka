@@ -65,6 +65,7 @@ LOCAL_KEYS: tuple[tuple[str, str], ...] = (
     ("update", "skipped_build"), ("update", "url"),
     ("discord", "client_secret"), ("discord", "access_token"),
     ("discord", "refresh_token"), ("discord", "token_expires"),
+    ("discord", "live"),              # montrer sa musique : un choix personnel, jamais importé
 )
 
 
@@ -212,6 +213,9 @@ def read_backup(path: Path) -> Backup:
             manifest = _json_member(archive, MANIFEST)
             if manifest.get("app") != config.APP_NAME:
                 raise BackupError("Ce fichier n'est pas une sauvegarde REKA.")
+            if manifest.get("type") == "chain":          # core/chain_file.py (.rekafx)
+                raise BackupError("Ce fichier est une chaîne d'effets : charge-la avec le menu « ⋯ » "
+                                  "de la zone Effets d'une entrée.")
             try:
                 file_format = int(manifest.get("format", 0))
             except (TypeError, ValueError):

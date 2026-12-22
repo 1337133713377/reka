@@ -1,5 +1,6 @@
 """
-Un strip complet, de haut en bas : effets (REAPER), 4 knobs de routing,
+Un strip complet, de haut en bas : effets (badge FX, menu « ⋯ » pour partager la
+chaîne), 4 knobs de routing,
 Intellipan (le carré au petit cube rouge de Voicemeeter), bouton Muet (et,
 sur les entrées virtuelles, bouton « Apps » : volume par application),
 fader + VU, nom éditable (double-clic).
@@ -139,6 +140,37 @@ class FxBadge(QAbstractButton):
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawArc(QRectF(c.x() - r, c.y() - r, 2 * r, 2 * r), 125 * 16, 290 * 16)
         p.drawLine(QPointF(c.x(), c.y() - r - 1.5), QPointF(c.x(), c.y() - 0.5))
+
+    def enterEvent(self, event) -> None:  # noqa: N802
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        self.update()
+        super().leaveEvent(event)
+
+
+class ChainButton(QAbstractButton):
+    """Trois points « ⋯ » : menu de la chaîne d'effets (l'enregistrer dans un fichier à
+    partager, en charger une)."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setFixedSize(16, 20)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setToolTip("Enregistrer ces effets dans un fichier à partager, ou en charger un")
+        self.setAccessibleName("Chaîne d'effets")
+
+    def paintEvent(self, _event) -> None:  # noqa: N802
+        p = QPainter(self)
+        styles.smooth(p)
+        hover = self.underMouse() and self.isEnabled()
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(styles.TEXT if hover else styles.TEXT_MUTED))
+        center = QRectF(self.rect()).center()
+        for step in (-5, 0, 5):
+            p.drawEllipse(QPointF(center.x() + step, center.y()), 1.6, 1.6)
 
     def enterEvent(self, event) -> None:  # noqa: N802
         self.update()
@@ -418,6 +450,8 @@ class FxSection(QFrame):
     removeRequested = Signal(int)
     measureRequested = Signal(int)
     moveRequested = Signal(int, int, int, bool)   # strip et plugin d'origine, place d'insertion, copie
+    chainSaveRequested = Signal()                 # effets de la strip → fichier à partager
+    chainLoadRequested = Signal()                 # … et l'inverse
 
     def __init__(self, index: int, parent: QWidget | None = None, compact: bool = False) -> None:
         """`compact` : sans titre, badge et latence à droite des pills (lignes basses de l'écran Pulse)."""
@@ -432,6 +466,14 @@ class FxSection(QFrame):
         self.latency_label.hide()
         self.badge = FxBadge()
         self.badge.clicked.connect(lambda: self.chainToggled.emit(self.badge.isChecked()))
+        self.chain_button = ChainButton()
+        self.chain_button.clicked.connect(self._open_chain_menu)
+        self.chain_button.hide()                  # affiché si le moteur sait partager une chaîne
+        for widget in (self.badge, self.title):   # même menu au clic droit
+            widget.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+            widget.customContextMenuRequested.connect(
+                lambda pos, w=widget: self.show_chain_menu(w.mapToGlobal(pos)))
+        self._can_share = self._available = False
         if compact:
             box = QHBoxLayout(self)
             box.setContentsMargins(4, 4, 4, 4)
@@ -441,6 +483,7 @@ class FxSection(QFrame):
             side.setSpacing(2)
             side.addWidget(self.badge, 0, Qt.AlignmentFlag.AlignHCenter)
             side.addWidget(self.latency_label, 0, Qt.AlignmentFlag.AlignHCenter)
+            side.addWidget(self.chain_button, 0, Qt.AlignmentFlag.AlignHCenter)
             side.addStretch(1)
         else:
             box = QVBoxLayout(self)
@@ -448,9 +491,11 @@ class FxSection(QFrame):
             box.setSpacing(4)
             header = QHBoxLayout()
             header.setContentsMargins(2, 0, 0, 0)
+            header.setSpacing(2)                  # les strips sont étroites
             header.addWidget(self.title)
             header.addStretch(1)
             header.addWidget(self.latency_label)
+            header.addWidget(self.chain_button)
             header.addWidget(self.badge)
             box.addLayout(header)
 
@@ -507,6 +552,8 @@ class FxSection(QFrame):
         une piste, ou l'app a le droit d'en créer une)."""
         self.fx_list.set_available(available and can_add)
         self.badge.setEnabled(available and self._track is not None)
+        self._available = available and can_add
+        self.chain_button.setEnabled(self._available)
 
     def configure_effects(self, add_label: str, hint: str, manages_fx: bool,
                           chain_on_tip: str, chain_off_tip: str) -> None:
@@ -514,8 +561,28 @@ class FxSection(QFrame):
         self.fx_list.set_texts(add_label, hint)
         self.badge.set_tooltips(chain_on_tip, chain_off_tip)
 
-    def set_fx_abilities(self, movable: bool, measurable: bool) -> None:
+    def set_fx_abilities(self, movable: bool, measurable: bool, shareable: bool = False) -> None:
         self.fx_list.set_abilities(movable, measurable)
+        self._can_share = shareable
+        self.chain_button.setVisible(shareable)
+
+    # ------------------------------------------------------ chaîne à partager
+    def chain_menu(self) -> QMenu:
+        """« Enregistrer… » (il faut au moins un effet) et « Charger… »."""
+        menu = QMenu(self)
+        save = menu.addAction("Enregistrer la chaîne d'effets…", self.chainSaveRequested.emit)
+        save.setEnabled(bool(self._track is not None and self._track.fx))
+        menu.addAction("Charger une chaîne d'effets…", self.chainLoadRequested.emit)
+        return menu
+
+    def show_chain_menu(self, pos) -> None:
+        if self._can_share and self._available:
+            menu = self.chain_menu()
+            menu.exec(pos)
+            menu.deleteLater()
+
+    def _open_chain_menu(self) -> None:
+        self.show_chain_menu(self.chain_button.mapToGlobal(self.chain_button.rect().bottomLeft()))
 
     def set_fx_costs(self, costs: list[str]) -> None:
         self.fx_list.set_costs(costs)
@@ -626,6 +693,8 @@ class StripWidget(QFrame):
     fxRemoveRequested = Signal(int, int)
     fxMeasureRequested = Signal(int, int)
     fxMoveRequested = Signal(int, int, int, int, bool)   # strip et index d'origine, strip et place d'arrivée, copie
+    chainSaveRequested = Signal(int)
+    chainLoadRequested = Signal(int)
     padMoved = Signal(int, str, float, float)    # (strip, mode, x, y)
     padModeChanged = Signal(int, str)
     appsRequested = Signal(int)
@@ -718,6 +787,8 @@ class StripWidget(QFrame):
         section.bypassRequested.connect(lambda i, on: self.fxBypassRequested.emit(self.index, i, on))
         section.removeRequested.connect(lambda i: self.fxRemoveRequested.emit(self.index, i))
         section.measureRequested.connect(lambda i: self.fxMeasureRequested.emit(self.index, i))
+        section.chainSaveRequested.connect(lambda: self.chainSaveRequested.emit(self.index))
+        section.chainLoadRequested.connect(lambda: self.chainLoadRequested.emit(self.index))
         section.moveRequested.connect(
             lambda strip, i, gap, copy: self.fxMoveRequested.emit(strip, i, self.index, gap, copy))
         return section
@@ -952,8 +1023,8 @@ class StripWidget(QFrame):
                           chain_on_tip: str, chain_off_tip: str) -> None:
         self.fx_section.configure_effects(add_label, hint, manages_fx, chain_on_tip, chain_off_tip)
 
-    def set_fx_abilities(self, movable: bool, measurable: bool) -> None:
-        self.fx_section.set_fx_abilities(movable, measurable)
+    def set_fx_abilities(self, movable: bool, measurable: bool, shareable: bool = False) -> None:
+        self.fx_section.set_fx_abilities(movable, measurable, shareable)
 
     def set_fx_costs(self, costs: list[str]) -> None:
         self.fx_section.set_fx_costs(costs)

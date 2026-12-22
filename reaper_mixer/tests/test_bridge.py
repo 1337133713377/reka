@@ -4,8 +4,10 @@ REAPER (tests/fake_reaper.lua) avec Lua 5.4, la version de Lua de REAPER.
 Le faux REAPER démarre sur un projet « d'utilisateur » : pistes sans nom,
 piste 1 en mono sur l'entrée 1 (canal 0), pistes 2 et 3 sur 3/4 et 5/6."""
 
+import base64
 import os
 import shutil
+import struct
 import subprocess
 import time
 from pathlib import Path
@@ -221,6 +223,117 @@ def test_spectrum_with_reaper(qapp, cfg, tmp_path):
         ctrl.close(save_project=True)
         assert wait_for(lambda: "REKA_Spectrum" not in summary())
         assert not fails, fails
+    finally:
+        stop.write_text("stop")
+        proc.wait(10)
+
+
+def test_share_a_chain_with_reaper(qapp, cfg, tmp_path):
+    """Effets d'une strip lus dans REAPER, écrits dans un .rekafx, puis chargés sur une
+    autre strip et à la place de ceux d'une troisième : réglages et bypass compris."""
+    from core.chain_file import ChainFx, read_chain, write_chain
+    from core.reaper_ctrl import ReaperController
+    from test_rpp_import import b64_lines, reaper_blob
+
+    cfg["reaper"]["resource_path"] = str(tmp_path / "reaper_res")
+    ctrl = ReaperController(cfg)
+    tracks, fails, chains, listed = [], [], [], []
+    ctrl.tracks_changed.connect(tracks.append)
+    ctrl.command_failed.connect(fails.append)
+    ctrl.chain_ready.connect(chains.append)
+    ctrl.installed_fx_ready.connect(listed.append)
+    ctrl.request_chain(0)                                    # REAPER pas encore là : réponse claire
+    pump(qapp, 0.05)
+    assert "REAPER ne répond pas" in chains.pop().error
+    env = ctrl.prepare_launch(Path("reaper.exe"))
+    ipc = Path(env["REKA_IPC"])
+    stop = tmp_path / "stop"
+    proc = subprocess.Popen([LUA, str(HERE / "fake_reaper.lua"),
+                             str(tmp_path / "reaper_res" / "Scripts" / "__startup.lua"), str(stop)],
+                            env={**os.environ, **env}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def wait_for(condition, timeout=6.0):
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            pump(qapp, 0.05)
+            if condition():
+                return True
+        return False
+
+    def ask(strip):
+        chains.clear()
+        request = ctrl.request_chain(strip)
+        assert wait_for(lambda: chains), "pas de réponse du pont"
+        assert (chains[0].request, chains[0].strip) == (request, strip)
+        return chains[0]
+
+    def shown(strip):
+        track = tracks[-1][strip]
+        return [(fx.display_name, fx.enabled) for fx in track.fx] if track is not None else None
+
+    try:
+        ctrl.start()
+        assert ctrl.ping(6.0)
+        # Strip sans piste, puis piste sans effet
+        assert ask(2).error == "Aucune piste REAPER pour cette entrée."
+        assert (ask(1).effects, chains[0].error) == ((), "")
+
+        # Micro : trois effets, dont un avec ses réglages et un en bypass
+        settings = "\n".join(b64_lines(reaper_blob(struct.pack("<II", 4, 1) + b"EQ!!"
+                                                   + struct.pack("<II", 0, 0))))
+        first = ChainFx("VST3", "Pro-Q 4", "FabFilter", "FabFilter Pro-Q 4.vst3",
+                        reaper=('<VST "VST3: Pro-Q 4 (FabFilter)" "FabFilter Pro-Q 4.vst3" 0 "" 1234 ""',
+                                *settings.split("\n"), ">", "WET 0.5 0"))
+        ctrl.load_chain(0, [first])
+        ctrl.add_fx(0, "VST: ReaLimit (Cockos)")
+        ctrl.add_fx(0, "JS: Volume Adjustment")
+        assert wait_for(lambda: tracks[-1][0] and len(tracks[-1][0].fx) == 3), fails
+        ctrl.set_fx_enabled(0, 1, False)
+        ctrl.set_spectrum(True)                              # l'analyseur ne part pas avec la chaîne
+        assert wait_for(lambda: shown(0)[1:2] == [("ReaLimit (Cockos)", False)])
+        assert wait_for(lambda: "REKA_Spectrum" in (ipc / "fake_summary.txt").read_text())
+
+        reply = ask(0)
+        assert [(fx.kind, fx.name, fx.vendor, fx.enabled) for fx in reply.effects] == [
+            ("VST3", "Pro-Q 4", "FabFilter", True), ("VST2", "ReaLimit", "Cockos", False),
+            ("JS", "volume", "", True)]
+        assert reply.effects[0].reaper[-2:] == ("WET 0.5 0", "WAK 0 0")
+        assert reply.effects[0].state_bytes() == b"RK31\x04\0\0\0EQ!!\0\0\0\0"
+
+        # Fichier partagé, puis chargé sur une strip sans piste : elle est créée
+        chain = write_chain(tmp_path / "Voix radio", reply.effects, "reaper")
+        ctrl.request_installed_fx()
+        assert wait_for(lambda: listed)
+        assert [check.status for check in ctrl.check_chain(list(chain.effects))] == ["present"] * 3
+        count = "tracks=4 "
+        ctrl.load_chain(2, list(read_chain(tmp_path / "Voix radio.rekafx").effects))
+        wanted = [("Pro-Q 4 (FabFilter)", True), ("ReaLimit (Cockos)", False), ("Volume Adjustment", True)]
+        assert wait_for(lambda: shown(2) == wanted), (shown(2), fails)
+        assert wait_for(lambda: count in (ipc / "fake_summary.txt").read_text())   # piste provisoire retirée
+        assert ask(2).effects == chain.effects               # rien ne s'est perdu en route
+
+        # Musique : son effet est remplacé par la chaîne, l'analyseur reste en dernier
+        ctrl.add_fx(1, "VST: ReaLimit (Cockos)")
+        assert wait_for(lambda: shown(1) == [("ReaLimit (Cockos)", True)])
+        ctrl.load_chain(1, [chain.effects[2], chain.effects[0]], replace=True)
+        assert wait_for(lambda: shown(1) == [("Volume Adjustment", True), ("Pro-Q 4 (FabFilter)", True)]), \
+            (shown(1), fails)
+        assert wait_for(lambda: "fx2=JS:_Volume_Adjustment,VST3:_Pro-Q_4_(FabFilter),JS:_REKA_Spectrum"
+                        in (ipc / "fake_summary.txt").read_text())
+
+        # Venu du moteur REKA (sans bloc REAPER) : ajouté par son nom, puis ses réglages
+        foreign = ChainFx("VST2", "ReaLimit", "Cockos", "realimit.dll", enabled=False,
+                          state=base64.b64encode(b"RKC2" + b"LIMIT").decode())
+        ctrl.load_chain(4, [foreign])
+        assert wait_for(lambda: shown(4) == [("ReaLimit (Cockos)", False)]), fails
+        assert "TElNSVQ=" in ask(4).effects[0].reaper        # « LIMIT » en base64
+        assert not fails
+        # Plugin absent : l'erreur le nomme, et les effets en place ne sont pas retirés
+        ctrl.load_chain(4, [ChainFx("VST3", "Fantôme", state=foreign.state)], replace=True)
+        assert wait_for(lambda: len(fails) == 2), fails
+        assert "Fantôme" in fails[0] and "tes effets sont gardés" in fails[1]
+        assert shown(4) == [("ReaLimit (Cockos)", False)]
+        assert not list(ipc.glob("load_*.txt"))              # chaque fichier déposé a été effacé
     finally:
         stop.write_text("stop")
         proc.wait(10)

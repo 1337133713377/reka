@@ -96,6 +96,8 @@
     "orientation": "vertical",
     "density": "normale",
     "animations": "on",
+    "music_theme": false,
+    "game_mode": true,
     "spectrum": false,
     "pad_modes": [],
     "colors": {},
@@ -103,6 +105,7 @@
   },
   "discord": {
     "rich_presence": true,
+    "live": "",
     "details": "Vst",
     "state": "talking",
     "mute_sync": false,

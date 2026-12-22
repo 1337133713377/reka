@@ -21,7 +21,8 @@ Format des réglages dans un .rpp : un bloc <VST …> par effet, en base64.
 REAPER y met un en-tête (identifiant du plugin, 0xFEED5EEE, routage des
 entrées / sorties, taille), puis les réglages du plugin : le « chunk » VST2
 (ou la valeur de chaque paramètre pour un plugin sans chunk), ou pour un VST3
-l'état du composant (précédé de sa taille) puis celui du contrôleur. Un bloc
+l'état du composant puis celui du contrôleur, chacun précédé de sa taille et
+d'un indicateur (voir _vst3_parts). Un bloc
 qui ne suit pas ce format n'est pas deviné : le plugin est repris avec ses
 réglages par défaut, et c'est signalé.
 """
@@ -227,19 +228,35 @@ def reaper_plugin_data(blob: bytes) -> bytes | None:
     return blob[pos:pos + size]
 
 
+def _vst3_parts(data: bytes) -> tuple[bytes, bytes] | None:
+    """(état du composant, état du contrôleur) d'un bloc VST3 de REAPER.
+
+    REAPER écrit deux fois « taille, indicateur, données » : le composant, puis
+    le contrôleur. Une disposition sans indicateur est acceptée aussi ; la bonne
+    est celle dont les tailles tombent juste sur la fin du bloc."""
+    def u32(pos: int) -> int | None:
+        return struct.unpack_from("<I", data, pos)[0] if pos + 4 <= len(data) else None
+
+    size, flag = u32(0), u32(4)
+    if not size:
+        return None
+    for extra in (4, 0):                          # avec, puis sans indicateur
+        start = 4 + extra
+        length = u32(start + size)
+        if length is not None and start + size + 4 + extra + length == len(data):
+            return data[start:start + size], data[start + size + 4 + extra:]
+    # Fin non reconnue : le composant seul (le contrôleur ne garde souvent que l'interface)
+    start = 8 if flag in (0, 1) and 8 + size <= len(data) else 4
+    return (data[start:start + size], b"") if start + size <= len(data) else None
+
+
 def vst3_state(data: bytes) -> bytes | None:
-    """Réglages VST3 de REAPER (taille + état du composant, puis état du
-    contrôleur) → format de reka-host (RK31). L'état du contrôleur (souvent
-    l'interface seule) n'est repris que s'il est clairement délimité."""
-    if len(data) < 4:
+    """Réglages VST3 de REAPER → format de reka-host (RK31). L'état du contrôleur
+    (souvent l'interface seule) n'est repris que s'il est clairement délimité."""
+    parts = _vst3_parts(data)
+    if parts is None:
         return None
-    size, = struct.unpack_from("<I", data, 0)
-    if size == 0 or 4 + size > len(data):
-        return None
-    component, rest = data[4:4 + size], data[4 + size:]
-    controller = b""
-    if len(rest) >= 4 and struct.unpack_from("<I", rest, 0)[0] == len(rest) - 4:
-        controller = rest[4:]
+    component, controller = parts
     return (VST3_STATE_MAGIC + struct.pack("<I", len(component)) + component
             + struct.pack("<I", len(controller)) + controller)
 

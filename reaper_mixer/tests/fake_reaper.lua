@@ -36,6 +36,12 @@ function reaper.time_precise() return now end
 function reaper.GetTrack(_, i) return tracks[i + 1] end
 function reaper.CountTracks() return #tracks end
 function reaper.InsertTrackAtIndex(i) table.insert(tracks, i + 1, new_track(0, nil)) end
+function reaper.DeleteTrack(tr)
+  for i, t in ipairs(tracks) do
+    if t == tr then table.remove(tracks, i); return end
+  end
+  error("DeleteTrack : piste inconnue")
+end
 function reaper.GetSetMediaTrackInfo_String(tr, key, value, set)
   assert(key == "P_NAME")
   if set then tr.name = value end
@@ -65,7 +71,8 @@ function reaper.TrackFX_CopyToTrack(src, from, dst, to, is_move)
   if is_move then
     table.remove(src.fx, from + 1)
   else
-    fx = { name = fx.name, enabled = fx.enabled, open = false, pdc = fx.pdc, params = {} }
+    fx = { name = fx.name, enabled = fx.enabled, open = false, pdc = fx.pdc, params = {},
+           data = fx.data, extra = fx.extra }
   end
   table.insert(dst.fx, math.min(to, #dst.fx) + 1, fx)
 end
@@ -78,6 +85,67 @@ function reaper.TrackFX_GetOpen(tr, i) return tr.fx[i + 1].open end
 function reaper.TrackFX_Show(tr, i, flag) tr.fx[i + 1].open = (flag == 3) end
 function reaper.TrackFX_GetCount(tr) return #tr.fx end
 function reaper.TrackFX_GetFXName(tr, i) return true, tr.fx[i + 1].name end
+function reaper.TrackFX_SetNamedConfigParm(tr, i, key, value)
+  if key ~= "vst_chunk" or tr.fx[i + 1].name:find("^JS:") then return false end
+  tr.fx[i + 1].data = { value }
+  return true
+end
+
+-- État d'une piste : le bloc <FXCHAIN> a la forme de ceux de REAPER, réglages compris
+function reaper.GetTrackStateChunk(tr)
+  local out = { "<TRACK {" .. tostring(tr) .. "}", '  NAME "' .. tr.name .. '"', "  PEAKCOL 16576" }
+  if #tr.fx > 0 then
+    out[#out + 1] = "  <FXCHAIN"
+    out[#out + 1] = "    SHOW 0"
+    for _, fx in ipairs(tr.fx) do
+      out[#out + 1] = "    BYPASS " .. (fx.enabled and 0 or 1) .. " 0 0"
+      local file = ""
+      for _, p in ipairs(installed) do if p[1] == fx.name then file = p[2] end end
+      if fx.name:find("^JS:") then
+        out[#out + 1] = '    <JS "' .. file .. '" ""'
+      else
+        out[#out + 1] = '    <VST "' .. fx.name .. '" "' .. file .. '" 0 "" 1234 ""'
+      end
+      for _, line in ipairs(fx.data or {}) do out[#out + 1] = "      " .. line end
+      out[#out + 1] = "    >"
+      for _, line in ipairs(fx.extra or {}) do out[#out + 1] = "    " .. line end
+      out[#out + 1] = "    FLOATPOS 0 0 0 0"
+      out[#out + 1] = "    WAK 0 0"
+    end
+    out[#out + 1] = "  >"
+  end
+  out[#out + 1] = ">"
+  return true, table.concat(out, "\n") .. "\n"
+end
+function reaper.SetTrackStateChunk(tr, chunk)
+  assert(chunk:find("^<TRACK "), "état de piste sans <TRACK")
+  tr.fx = {}
+  local depth, enabled, fx = 0, true, nil
+  for raw in chunk:gmatch("[^\n]+") do
+    local line = raw:match("^%s*(.-)%s*$")
+    if line:sub(1, 1) == "<" then
+      depth = depth + 1
+      local kind, name = line:match('^<(%u+) "([^"]*)"')
+      if depth == 3 and (kind == "VST" or kind == "JS") then
+        for _, p in ipairs(installed) do
+          if p[1] == name or p[2] == name then name = p[1] end
+        end
+        fx = { name = name, enabled = enabled, open = false, pdc = 0, params = {}, data = {}, extra = {} }
+        tr.fx[#tr.fx + 1] = fx
+      end
+    elseif line == ">" then
+      depth = depth - 1
+    elseif depth == 2 and line:find("^BYPASS ") then
+      enabled = line:find("^BYPASS 0") ~= nil
+    elseif depth == 2 and fx and line:find("^WET ") then
+      fx.extra[#fx.extra + 1] = line
+    elseif depth == 3 and fx then
+      fx.data[#fx.data + 1] = line
+    end
+  end
+  assert(depth == 0, "état de piste mal fermé")
+  return true
+end
 function reaper.EnumProjects() return 0, project end
 function reaper.Main_SaveProject() saved = saved + 1 end
 function reaper.Main_openProject(name)
