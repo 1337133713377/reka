@@ -7,7 +7,7 @@ import types
 
 import pytest
 
-from conftest import pump
+from conftest import pump, wait_for
 
 
 # --------------------------------------------------------------------- config
@@ -296,7 +296,7 @@ def test_voicemeeter_controller(qapp, cfg, monkeypatch):
     assert remote.logins == 2
 
     vm.start_polling()
-    pump(qapp, 0.3)
+    assert wait_for(qapp, lambda: params and levels)
     mic = params[-1].strips[0]
     assert mic.gain == -6.0 and mic.mute and mic.routes == (True, False, False, False)
     assert mic.sends[1] == -12.0 and params[-1].headphone_gain == -3.0
@@ -307,7 +307,9 @@ def test_voicemeeter_controller(qapp, cfg, monkeypatch):
     vm.set_send(2, 3, -4.0)          # Obs = A2 → GainLayer[1]
     vm.set_gain(1, 99)               # borné à +12
     vm.set_inserts({0, 2, 5})        # Microphone (VM 0), Appels (VM 5), Autres 2 (VM 7)
-    pump(qapp, 0.2)
+    assert wait_for(qapp, lambda: params[-1].strips[2].gain == -9.5
+                    and remote.params.get("patch.insert[27]") == 1.0)
+    pump(qapp, 0.2)                  # le temps d'un éventuel retour en arrière
     sets = dict(remote.sets)
     assert sets["Strip[5].Gain"] == -9.5 and sets["Strip[5].B1"] == 1.0
     assert sets["Strip[5].GainLayer[1]"] == -4.0 and sets["Strip[1].Gain"] == 12.0
@@ -317,7 +319,7 @@ def test_voicemeeter_controller(qapp, cfg, monkeypatch):
     assert params[-1].strips[2].gain == -9.5   # pas de retour en arrière du fader
 
     vm.set_inserts({2})              # le micro n'a plus de piste : rendu à l'origine
-    pump(qapp, 0.2)
+    assert wait_for(qapp, lambda: remote.params["patch.insert[0]"] == 0.0)
     assert remote.params["patch.insert[0]"] == 0.0 and remote.params["patch.insert[10]"] == 1.0
 
     vm.close(shutdown_app=True)
@@ -356,7 +358,7 @@ def test_voicemeeter_devices(qapp, cfg, monkeypatch):
     vm.login()
     vm.start_polling()
     vm.request_devices()
-    pump(qapp, 0.3)
+    assert wait_for(qapp, lambda: reports)
     report = reports[-1]
     assert [e.label for e in report.inputs] == ["WDM — Micro USB", "MME — Micro USB", "ASIO — Carte"]
     assert [e.name for e in report.outputs] == ["Casque"]          # nom vide ignoré
@@ -369,7 +371,8 @@ def test_voicemeeter_devices(qapp, cfg, monkeypatch):
     vm.set_bus_device("a2", "wdm", "Casque")
     vm.set_strip_device(2, "wdm", "Micro USB")     # Appels : entrée virtuelle, ignorée
     vm.set_bus_device("B1", "wdm", "Casque")       # bus virtuel, ignoré
-    pump(qapp, 0.4)
+    assert wait_for(qapp, lambda: remote.params.get("Bus[1].device.wdm") == "Casque"
+                    and len(reports) > count)
     sets = dict(remote.sets)
     assert sets["Strip[1].device.mme"] == "Micro USB" and sets["Bus[1].device.wdm"] == "Casque"
     assert not any("Strip[5]" in p or "Bus[5]" in p for p in sets)
@@ -421,12 +424,12 @@ def test_voicemeeter_external_changes_not_hidden_by_cache(qapp, cfg, monkeypatch
     vm.params_changed.connect(params.append)
     vm.start_polling()
     vm.set_mute(0, False)                 # REKA démute le micro…
-    pump(qapp, 0.3)
+    assert wait_for(qapp, lambda: params and not params[-1].strips[0].mute)
+    pump(qapp, 0.2)                       # au-delà d'ECHO_GUARD_S
     assert not params[-1].strips[0].mute
     remote.params["Strip[0].Mute"] = 1.0  # … puis il est muté dans Voicemeeter (ou une macro)
     remote.dirty = True
-    pump(qapp, 0.3)
-    assert params[-1].strips[0].mute, "valeur en cache de voicemeeterlib relue à la place de la vraie"
+    assert wait_for(qapp, lambda: params[-1].strips[0].mute), "valeur en cache de voicemeeterlib relue à la place de la vraie"
     vm.close()
 
 
@@ -509,14 +512,15 @@ def test_voicemeeter_controller_banana(qapp, cfg, monkeypatch):
     vm.login()
     assert kinds == ["banana"]
     vm.start_polling()
-    pump(qapp, 0.3)
+    assert wait_for(qapp, lambda: params)
     assert params[-1].strips[0].sends == (0.0, 0.0, 0.0, 0.0)   # pas de GainLayer lu
 
     vm.set_gain(2, -9.5)             # strip UI 2 = strip VM 3 (VAIO de Banana)
     vm.set_route(2, 3, True)         # Obs → A2
     vm.set_send(2, 3, -4.0)          # ignoré : Banana n'a pas de niveaux d'envoi
     vm.set_inserts({0, 2})
-    pump(qapp, 0.2)
+    assert wait_for(qapp, lambda: remote.params.get("Strip[3].A2") == 1.0
+                    and remote.params.get("patch.insert[7]") == 1.0)
     sets = dict(remote.sets)
     assert sets["Strip[3].Gain"] == -9.5 and sets["Strip[3].A2"] == 1.0
     assert not any("GainLayer" in param for param, _ in remote.sets)
@@ -547,7 +551,7 @@ def test_intellipan_parameters(qapp, cfg, monkeypatch):
     vm.params_changed.connect(params.append)
     vm.login()
     vm.start_polling()
-    pump(qapp, 0.3)
+    assert wait_for(qapp, lambda: params)
     mic, calls = params[-1].strips[0], params[-1].strips[2]
     assert mic.pad("color") == (0.25, 0.75) and mic.pad("fx") == (0.0, 0.0)
     assert calls.pads == (("pan", 0.0, -0.2),)                 # entrée virtuelle : Pan seul
@@ -557,7 +561,7 @@ def test_intellipan_parameters(qapp, cfg, monkeypatch):
     vm.set_pad(2, "pan", 0.1, -0.45)         # Appels = strip VM 5 (virtuelle)
     vm.set_pad(2, "color", 0.2, 0.2)         # pas de Color sur une entrée virtuelle
     vm.set_pad(1, "fx", 9, 9)                # borné
-    pump(qapp, 0.2)
+    assert wait_for(qapp, lambda: "Strip[1].fx_y" in remote.params)
     sets = dict(remote.sets)
     assert sets["Strip[0].Color_x"] == -0.3 and sets["Strip[0].Color_y"] == 0.4
     assert sets["Strip[5].Pan_x"] == 0.1 and sets["Strip[5].Pan_y"] == -0.45
@@ -565,7 +569,7 @@ def test_intellipan_parameters(qapp, cfg, monkeypatch):
     assert sets["Strip[1].fx_x"] == 0.5 and sets["Strip[1].fx_y"] == 1.0
 
     vm.apply_state({"strips": [{"pads": {"pan": [0.2, 0.3], "bidon": [1, 1]}}]})
-    pump(qapp, 0.2)
+    assert wait_for(qapp, lambda: "Strip[0].Pan_y" in remote.params)
     assert remote.params["Strip[0].Pan_x"] == 0.2 and remote.params["Strip[0].Pan_y"] == 0.3
     vm.close()
 

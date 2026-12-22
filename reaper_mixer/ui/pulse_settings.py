@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFileDialog, 
 
 from core import config, wallpaper
 from core import pulse_model as pm
+from core.discord_rpc import LIVE_MODES
 from ui import pulse_pages as pages
 from ui import interfaces, styles
 from ui.settings_dialog import SettingsDialog
@@ -279,8 +280,32 @@ class SettingsPage(pages.Page):
         self._row(section, card, box, "Afficher la musique en cours",
                   "Titre et pochette du morceau joué, sur la sortie casque.", self.media_check,
                   "media lecture spotify")
+        self.game_check = QCheckBox("Activé")
+        self.game_check.setChecked(bool(self._ctl.get_option("ui", "game_mode", True)))
+        self.game_check.toggled.connect(lambda on: self._ctl.set_ui_option("game_mode", bool(on)))
+        self._row(section, card, box, "Mode léger en jeu",
+                  "Un jeu en plein écran (ou en fenêtre sans bordure) est au premier plan : animations coupées "
+                  "et niveaux redessinés moins souvent. Le son n'est pas touché.", self.game_check,
+                  "jeu gaming performances fps processeur animations ralenti")
         self._row(section, card, box, "Taille de la fenêtre", "Revient à la taille et à la position d'origine.",
                   _button("Taille compacte", self._ctl.reset_window), "reset position compacte")
+
+        card, box = self._card(section, "Discord")
+        self.presence_check = QCheckBox("Activé")
+        self.presence_check.setChecked(bool(self._ctl.get_option("discord", "rich_presence", True)))
+        self.presence_check.toggled.connect(lambda on: self._on_presence("rich_presence", bool(on)))
+        self._row(section, card, box, f"Afficher « Joue à {config.APP_NAME} »",
+                  "Sur ton profil Discord, visible par tes amis.", self.presence_check,
+                  "discord profil rich presence activité")
+        self.live_choice = QComboBox()
+        for key, label in LIVE_MODES.items():
+            self.live_choice.addItem(label, key)
+        self.live_choice.setMinimumWidth(260)
+        self.live_choice.activated.connect(lambda _row: self._on_presence("live", self.live_choice.currentData()))
+        self._row(section, card, box, "Ce que montre le profil",
+                  "La musique : titre et artiste du morceau qui joue sur ce PC. Le texte fixe s'écrit dans "
+                  "les réglages complets, onglet Discord.", self.live_choice,
+                  "discord profil musique vst texte vivant")
 
         card, box = self._card(section, "Mises à jour")
         self.update_check = QCheckBox("Activé")
@@ -302,6 +327,22 @@ class SettingsPage(pages.Page):
                   _hint(f"Développé par {config.APP_AUTHORS}. Console de mixage pour Voicemeeter, "
                         "REAPER et les logiciels de musique."), "auteurs crédits")
 
+    def _on_presence(self, key: str, value) -> None:
+        self._ctl.set_discord_option(key, value)
+        self.refresh_options()
+
+    def refresh_options(self) -> None:
+        """Options aussi modifiables dans la fenêtre des réglages complets : relues dans la config."""
+        for check, section, key, default in (
+                (self.media_check, "ui", "show_media", True), (self.game_check, "ui", "game_mode", True),
+                (self.music_theme_check, "ui", "music_theme", False),
+                (self.presence_check, "discord", "rich_presence", True)):
+            check.blockSignals(True)
+            check.setChecked(bool(self._ctl.get_option(section, key, default)))
+            check.blockSignals(False)
+        self.live_choice.setCurrentIndex(self.live_choice.findData(self._ctl.discord_live()))
+        self.live_choice.setEnabled(self.presence_check.isChecked())
+
     # ------------------------------------------------------------- APPARENCE
     def _build_look(self, section: str) -> None:
         card, box = self._card(section, "Thème et couleurs")
@@ -318,6 +359,12 @@ class SettingsPage(pages.Page):
                   _button("Personnaliser…", lambda: self._ctl.open_advanced(SETTINGS_TAB_COLORS),
                           "Couleur de chaque élément, pour toute la console ou un seul canal"),
                   "couleurs élément câbles knob fader vu muet canal personnaliser")
+        self.music_theme_check = QCheckBox("Activé")
+        self.music_theme_check.setChecked(bool(self._ctl.get_option("ui", "music_theme", False)))
+        self.music_theme_check.toggled.connect(lambda on: self._ctl.set_ui_option("music_theme", bool(on)))
+        self._row(section, card, box, "Suivre la musique",
+                  "Les couleurs de la pochette du morceau en cours. Ton thème revient quand la musique s'arrête.",
+                  self.music_theme_check, "musique pochette couleurs spotify thème")
         self.refresh_theme()
 
         card, box = self._card(section, "Affichage")
@@ -574,6 +621,7 @@ class SettingsPage(pages.Page):
         self.refresh_appearance()        # le fond a pu changer dans la fenêtre des réglages complets
         self.refresh_theme()
         self.refresh_buffer()
+        self.refresh_options()
         super().showEvent(event)
         if self._pending is not None:
             QTimer.singleShot(0, self._jump)
@@ -583,7 +631,7 @@ class SettingsPage(pages.Page):
         card, box = self._card(section, "Réglages détaillés")
         self._add(section, card, box,
                   _hint(f"Tout le reste se règle dans la fenêtre des réglages complets de {config.APP_NAME} : "
-                        "écoute au casque, Discord, couleurs détaillées, polices, canaux."), "avancé détaillés")
+                        "écoute au casque, micro synchronisé avec Discord, couleurs détaillées, polices, canaux."), "avancé détaillés")
         holder = QWidget()
         row = QHBoxLayout(holder)
         row.setContentsMargins(0, 0, 0, 0)
@@ -605,6 +653,7 @@ class SettingsPage(pages.Page):
         self._ctx = ctx
         self.engine_label.setText(ctx.engine_title)
         self._rebuild_inputs(list(ctx.names))
+        self.refresh_options()
         self.filter(self.search.text())          # effets et redémarrage : présents ou non selon le moteur
 
     def apply_names(self, names: list[str]) -> None:

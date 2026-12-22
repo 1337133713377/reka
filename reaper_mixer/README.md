@@ -73,6 +73,7 @@ sur son insert (désactivable dans ⚙ → Options).
 | Jauges CPU / GPU (Master) | charge du moteur d'effets et de tous ses plugins ; ambre puis rouge quand elle monte ; survol = détail (cœur, mémoire) |
 | Emplacement vide (« + ») | ajouter un effet (REAPER, Equalizer APO) ; FL Studio : l'afficher |
 | Badge FX ⏻ | bypass de toute la chaîne d'effets de la strip (FL Studio : envoi à l'insert) |
+| Bouton ⋯ (à côté du badge FX) | enregistrer la chaîne d'effets dans un fichier à partager, ou en charger une (aussi au clic droit sur le badge FX) |
 | Nom de la strip | double-clic ou clic droit pour renommer (renomme aussi la piste REAPER) ; tous les noms : ⚙ → Canaux |
 | Knob Casque | volume du bus A1, par pas de 0,5 dB (molette : un cran = 0,5 dB ; double-clic = 0 dB) |
 | Pastilles EQ / 3D (sous le knob Casque) | égalisation du casque / son surround virtuel, on/off ; réglages dans ⚙ → Écoute (profil AutoEQ de ton casque, pièce, taille de tête, intensité). Traité par reka-host.exe sur le bus du casque (`voicemeeter.headphone_bus`), quel que soit le moteur d'effets |
@@ -130,10 +131,21 @@ indique s'il est installé sur le PC et le délai qu'il ajoute à la voix. On le
 ⚙ → **Discord**. REKA parle au client Discord installé sur le PC (son canal local) : rien ne
 passe par un serveur de REKA.
 
-- **Rich Presence** : ton profil affiche « Joue à REKA », deux lignes de texte (*Ligne 1* et
-  *Ligne 2*, « Vst » et « talking » par défaut ; une ligne 2 vide montre les moteurs utilisés,
-  « Voicemeeter Potato · REAPER »), depuis combien de temps, et un bouton *Télécharger REKA*.
-  Rien d'autre n'est envoyé. Décoche la case pour le couper ; l'activité disparaît tout de suite.
+- **Rich Presence** : ton profil affiche « Joue à REKA », deux lignes de texte, depuis combien de
+  temps, et un bouton *Télécharger REKA*. Décoche la case pour le couper ; l'activité disparaît
+  tout de suite. *Montrer* choisit ce que disent les deux lignes :
+  - **Le nombre de VST actifs** (par défaut) : « 4 VST actifs », puis la *Ligne 2*. Un effet
+    compte s'il n'est pas en bypass, ni sa chaîne.
+  - **La musique en cours** : le titre et l'artiste du morceau qui joue sur le PC, quelle que
+    soit l'application (navigateur compris). En pause, le nombre de VST actifs revient. À
+    choisir soi-même : la musique n'est jamais envoyée sans ça, et ce choix ne part pas dans
+    un `.reka`.
+  - **Un texte fixe** : *Ligne 1* et *Ligne 2* (« Vst » et « talking » au départ ; une ligne 2
+    vide montre les moteurs utilisés, « Voicemeeter Potato · REAPER »). C'est le choix gardé
+    si tu avais déjà écrit ton propre texte.
+
+  Rien d'autre n'est envoyé : ni tes canaux, ni le nom de tes plugins. Discord limite le nombre
+  de changements : si tu passes plusieurs morceaux à la suite, seul le dernier s'affiche.
 - **Micro synchronisé** : le **Muet** d'un canal (le micro par défaut) et le micro barré de
   Discord se suivent. *Sens* : dans les deux sens, REKA → Discord seulement, ou Discord → REKA
   seulement. Au lancement, c'est l'état de REKA qui est repris (sauf dans le dernier sens).
@@ -187,6 +199,32 @@ donc être partagé. À l'import :
 - si l'édition de Voicemeeter de la sauvegarde (Potato / Banana) n'est pas installée, REKA
   garde l'édition actuelle, et n'importe pas le projet REAPER (câblé pour l'autre édition) ;
 - le projet FL Studio n'est pas dans la sauvegarde : il reste géré par FL Studio.
+
+## Partager la chaîne d'effets d'une entrée
+
+Le `.reka` emporte toute la config. Pour n'envoyer que les effets d'une entrée (« Voix
+radio »), bouton **⋯** à côté du badge FX (sur l'écran Pulse : ce bouton, le menu de l'entrée ou
+l'onglet *Effets*) :
+
+- **Enregistrer la chaîne d'effets…** écrit un petit fichier `.rekafx` : les effets dans
+  l'ordre, leurs réglages et leur bypass. Le nom du fichier devient celui de la chaîne. Aucun
+  chemin de ton PC n'y est écrit.
+- **Charger une chaîne d'effets…** montre d'abord la liste des effets du fichier. Ceux qui ne
+  sont **pas installés** sur ce PC sont signalés, et le reste se charge quand même. On choisit
+  de les ajouter à la suite des effets en place ou de les remplacer ; dans ce cas, les effets
+  d'avant sont gardés dans `%APPDATA%\REKA\avant-chargement.rekafx`, à recharger pour revenir
+  en arrière.
+
+Les plugins eux-mêmes ne sont pas dans le fichier : ton ami doit les avoir installés. Une chaîne
+passe d'un moteur à l'autre quand le plugin s'y charge :
+
+| Moteur | Ce qu'il charge |
+|---|---|
+| **REAPER** | tous les effets d'une chaîne venue de REAPER (VST2, VST3, CLAP, JS), réglages compris ; VST2 et VST3 venus d'un autre moteur, réglages convertis (vérifie-les à l'oreille) |
+| **REKA (intégré)** | VST2 et VST3 |
+| **Equalizer APO** | VST2 |
+
+FL Studio range ses effets lui-même : le bouton n'y apparaît pas.
 
 ## Entrées et sorties
 
@@ -308,6 +346,20 @@ rien régler. S'il y a plusieurs lecteurs, c'est celui que Windows considère co
 « en cours » qui s'affiche. On peut le masquer : ⚙ → Apparence → *Afficher la musique
 en cours dans le Master*.
 
+## Mode léger en jeu
+
+Quand un jeu est au premier plan, REKA coupe ses animations et redessine ses niveaux cinq fois
+par seconde au lieu de trente, pour laisser le processeur et la carte graphique au jeu. Le son,
+les effets, le Muet et le micro synchronisé avec Discord ne sont pas concernés. L'affichage
+normal revient dans les deux secondes quand tu quittes le jeu.
+
+Un jeu, pour REKA, c'est une fenêtre qui couvre tout l'écran (plein écran, ou fenêtre sans
+bordure). Un jeu dans une fenêtre ordinaire n'est pas reconnu ; les navigateurs, lecteurs vidéo
+et logiciels de présentation en plein écran ne sont pas pris pour des jeux. REKA ne lit rien dans
+le jeu : seulement la place de sa fenêtre et le nom de son programme, demandés à Windows toutes
+les deux secondes. Activé par défaut : ⚙ → **Interface** → *En jeu* (Pulse : **Réglages** →
+*Mode léger en jeu*).
+
 ## Écran Pulse
 
 Au premier lancement (après le choix des moteurs), REKA demande l'écran principal :
@@ -363,6 +415,11 @@ sortant. Pas de compresseur ni de gate dans REKA : Pulse ne les affiche pas.
   la pastille arc-en-ciel pour n'importe quelle couleur. Toute l'interface change tout de
   suite (knobs, VU-mètres, boutons, fonds teintés) ; le rouge du Muet et du petit cube
   reste rouge.
+- **Suivre la musique** : REKA prend la couleur dominante de la pochette en cours, ajustée pour
+  rester lisible. Ton thème n'est pas modifié : il revient quand la musique s'arrête, ou sur une
+  pochette en noir et blanc. Les couleurs choisies élément par élément ne bougent pas ; avec un
+  style d'interface qui a ses propres couleurs, coche aussi *Garder mes couleurs* (⚙ →
+  Interface).
 - **Arrière-plan** : *Choisir une image…* (PNG, JPG, WebP…). L'image est copiée dans
   `%APPDATA%\REKA`, cadrée pour remplir la fenêtre, et peut être assombrie (curseur
   *Assombrir l'image*). *Fond d'origine* revient au fond REKA.
@@ -440,6 +497,7 @@ est installée, REKA propose de l'utiliser directement.
   app.log          journal (3 × 2 Mo)
   session.rpp      projet vierge de REKA (session-banana.rpp pour Banana)
   background.*     image d'arrière-plan choisie
+  avant-chargement.rekafx  effets remplacés par la dernière chaîne chargée
   processes.json   processus lancés par l'app (reprise après plantage)
   bridge\          échanges avec le pont Lua
   apo-demo\        configuration Equalizer APO simulée (--demo --host apo)
@@ -511,6 +569,9 @@ reaper_mixer/
 │   ├── reaper_ctrl.py      liaison avec le pont Lua (effets, pistes, projet, carte son)
 │   ├── reka_host.py        moteur intégré : lancement de reka-host.exe, protocole, chains.json
 │   ├── reka_engine_fake.py faux reka-host (démo, tests) : référence lisible du protocole
+│   ├── chain_file.py       chaîne d'effets d'une entrée : fichier .rekafx
+│   ├── reaper_chain.py     conversion entre cette chaîne et les blocs d'effets de REAPER
+│   ├── game_mode.py        jeu au premier plan (mode léger)
 │   ├── vst_scanner.py      liste des plugins (REAPER, cache, dossiers VST3)
 │   ├── engine_load.py      charge CPU / GPU / mémoire du moteur d'effets
 │   ├── media.py            musique en cours (contrôles média de Windows, WinRT)

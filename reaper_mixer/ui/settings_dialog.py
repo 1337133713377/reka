@@ -889,6 +889,14 @@ class SettingsDialog(QDialog):
             interfaces.choice(ui_cfg.get("animations"), interfaces.ANIMATIONS,
                               interfaces.DEFAULT_ANIMATIONS), "animations")
         form.addRow("Animations", self.animations_choice)
+        self.game_mode = QCheckBox("Mode léger quand un jeu est au premier plan")
+        self.game_mode.setChecked(bool(ui_cfg.get("game_mode", True)))
+        self.game_mode.setToolTip("Jeu en plein écran, ou en fenêtre sans bordure")
+        self.game_mode.toggled.connect(lambda on: self._set_ui("game_mode", on))
+        form.addRow("En jeu", self.game_mode)
+        form.addRow(_hint("Pendant le jeu (en plein écran ou en fenêtre sans bordure), REKA coupe ses "
+                          "animations et redessine moins souvent les niveaux. Le son, les effets et le "
+                          "Muet ne changent pas."))
         self.spectrum_box = QCheckBox("Analyseur de spectre sur chaque strip")
         self.spectrum_box.setChecked(bool(ui_cfg.get("spectrum", False)))
         self.spectrum_box.toggled.connect(lambda on: self._set_ui("spectrum", on))
@@ -1114,6 +1122,15 @@ class SettingsDialog(QDialog):
         self.appearance_note.hide()
         box.addWidget(self.appearance_note)
         self.theme_group.buttonClicked.connect(lambda button: self.set_theme(button.theme))
+        self.music_theme = QCheckBox("Suivre la musique : prendre les couleurs de la pochette en cours")
+        self.music_theme.setChecked(bool(self._cfg.get("ui", {}).get("music_theme", False)))
+        self.music_theme.toggled.connect(lambda on: self._set_ui("music_theme", on))
+        box.addWidget(self.music_theme)
+        box.addWidget(_hint(
+            "Ton thème n'est pas modifié : il revient quand la musique s'arrête, sur une pochette "
+            "en noir et blanc, ou quand tu décoches. Les couleurs choisies élément par élément ne "
+            "bougent pas. Avec un style d'interface qui a ses propres couleurs, coche aussi "
+            "« Garder mes couleurs » (onglet Interface)."))
         self._show_theme()
         return group
 
@@ -1445,6 +1462,7 @@ class SettingsDialog(QDialog):
         if self._discord_cfg().get(key) != value:
             self._discord_cfg()[key] = value
             self.discordChanged.emit()
+            self._show_live()
             self._show_discord_status(self._discord.status if self._discord is not None else None)
 
     def _presence_group(self) -> QGroupBox:
@@ -1456,6 +1474,13 @@ class SettingsDialog(QDialog):
         box.addWidget(self.discord_presence)
         form = QFormLayout()
         section = self._discord_cfg()
+        self.discord_live = QComboBox()
+        for key, label in discord_rpc.LIVE_MODES.items():
+            self.discord_live.addItem(label, key)
+        self.discord_live.setCurrentIndex(self.discord_live.findData(discord_rpc.live_mode(self._cfg)))
+        self.discord_live.activated.connect(
+            lambda _row: self._set_discord("live", self.discord_live.currentData()))
+        form.addRow("Montrer", self.discord_live)
         self.discord_details = self._presence_line("details", str(section.get("details", "") or ""),
                                                    discord_rpc.Presence.details)
         form.addRow("Ligne 1", self.discord_details)
@@ -1463,10 +1488,26 @@ class SettingsDialog(QDialog):
                                                  "Les moteurs utilisés (Voicemeeter · REAPER)")
         form.addRow("Ligne 2", self.discord_state)
         box.addLayout(form)
-        box.addWidget(_hint(
-            "Tes amis voient ces deux lignes sous « Joue à REKA », depuis combien de temps, et un "
-            "bouton pour la télécharger. Rien d'autre n'est envoyé : ni tes canaux, ni ta musique."))
+        self.discord_live_hint = _hint("")
+        box.addWidget(self.discord_live_hint)
+        self._show_live()
         return group
+
+    def _show_live(self) -> None:
+        """Ce que les amis voient, selon le choix en cours (et ce que REKA envoie donc à Discord)."""
+        mode = discord_rpc.live_mode(self._cfg)
+        self.discord_live.setCurrentIndex(self.discord_live.findData(mode))
+        shown = {
+            discord_rpc.LIVE_VST: "Tes amis voient le nombre de VST actifs à la place de la ligne 1, et la "
+                                  "ligne 2. Ni tes canaux, ni le nom de tes plugins, ni ta musique ne sont "
+                                  "envoyés.",
+            discord_rpc.LIVE_MUSIC: "Tes amis voient le titre et l'artiste du morceau qui joue sur ce PC, "
+                                    "quelle que soit l'application (navigateur compris). En pause : le "
+                                    "nombre de VST actifs et la ligne 2.",
+            discord_rpc.LIVE_TEXT: "Tes amis voient ces deux lignes. Rien d'autre n'est envoyé : ni tes "
+                                   "canaux, ni ta musique."}[mode]
+        self.discord_live_hint.setText(f"{shown} S'y ajoutent la durée de la session et un bouton pour "
+                                       "télécharger REKA.")
 
     def _presence_line(self, key: str, text: str, placeholder: str) -> QLineEdit:
         edit = QLineEdit(text)

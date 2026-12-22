@@ -298,6 +298,8 @@ class StripRow(QFrame):
             self.fx.removeRequested.connect(lambda k: ctl.fx_remove(index, k))
             self.fx.measureRequested.connect(lambda k: ctl.fx_measure(index, k))
             self.fx.moveRequested.connect(lambda strip, k, gap, copy: ctl.fx_move(strip, k, index, gap, copy))
+            self.fx.chainSaveRequested.connect(lambda: ctl.fx_save_chain(index))
+            self.fx.chainLoadRequested.connect(lambda: ctl.fx_load_chain(index))
             row.addWidget(self.fx)
             # Analyseur de spectre (REAPER ou moteur REKA) : comme dans la console, sur demande
             self.spectrum_section = QFrame()
@@ -881,6 +883,20 @@ class EffectsPanel(QWidget):
         add.setEnabled(self._reaper_ok)
         add.clicked.connect(lambda _checked=False, i=index: self._ctl.fx_add(i))
         layout.addWidget(add)
+        if getattr(host, "can_share_chain", False):
+            chain = QHBoxLayout()
+            chain.setSpacing(5)
+            for text, tip, action, usable in (
+                    ("Enregistrer…", "Enregistrer ces effets, réglages compris, dans un fichier à partager",
+                     self._ctl.fx_save_chain, bool(rows)),
+                    ("Charger…", "Charger une chaîne d'effets reçue d'un ami", self._ctl.fx_load_chain, True)):
+                button = QPushButton(text)
+                button.setProperty("kind", "add")
+                button.setEnabled(self._reaper_ok and usable)
+                button.setToolTip(tip)
+                button.clicked.connect(lambda _checked=False, i=index, a=action: a(i))
+                chain.addWidget(button)
+            layout.addLayout(chain)
         return box
 
 

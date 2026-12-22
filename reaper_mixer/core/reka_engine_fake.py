@@ -162,7 +162,8 @@ class FakeEngine:
             elif ref.get("path") in self.missing_paths:
                 ok, error = False, f"Plugin introuvable : {ref.get('path')}"
             else:
-                strip["fx"].append(self._plugin(ref))
+                # Comme l'hôte : réglages et bypass d'un effet venu d'une chaîne partagée
+                strip["fx"].append(self._plugin(ref, ref.get("state", ""), ref.get("enabled", True)))
         elif cmd == "remove_fx":
             strip = self._strip(message.get("strip"))
             index = message.get("index")

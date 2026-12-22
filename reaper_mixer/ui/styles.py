@@ -157,6 +157,7 @@ KEEP_COLORS = False           # mode mixte : couleurs du thème par-dessus le st
 DENSITY = interfaces.DEFAULT_DENSITY
 ORIENTATION = interfaces.DEFAULT_ORIENTATION
 ANIMATIONS = interfaces.DEFAULT_ANIMATIONS
+LIGHT_MODE = False            # jeu au premier plan : animations coupées, sans toucher à la config
 USER_FONT = DEFAULT_FONT      # police choisie (FONT_FAMILY : celle appliquée)
 _user_colors: dict[str, str] = {}
 
@@ -216,14 +217,26 @@ def configure(ui_cfg: dict) -> bool:
                                 interfaces.DEFAULT_DENSITY)
     ORIENTATION = interfaces.choice(ui_cfg.get("orientation"), interfaces.ORIENTATIONS,
                                     interfaces.DEFAULT_ORIENTATION)
-    ANIMATIONS = interfaces.choice(ui_cfg.get("animations"), interfaces.ANIMATIONS,
-                                   interfaces.DEFAULT_ANIMATIONS)
+    ANIMATIONS = _animations(ui_cfg)
     # Police du style, si l'utilisateur garde la police d'origine
     FONT_FAMILY = INTERFACE.font if INTERFACE.font and USER_FONT == DEFAULT_FONT else USER_FONT
     _user_colors = _valid_colors(ui_cfg.get("colors"))
     COLORS = _user_colors if uses_theme_colors() else {}
     return before != (FONT_FAMILY, FADER_STYLE, VU_STYLE, COLORS, INTERFACE.key, KEEP_COLORS,
                       DENSITY, ORIENTATION, ANIMATIONS)
+
+
+def _animations(ui_cfg: dict) -> str:
+    return "off" if LIGHT_MODE else interfaces.choice(
+        ui_cfg.get("animations"), interfaces.ANIMATIONS, interfaces.DEFAULT_ANIMATIONS)
+
+
+def set_light_mode(on: bool, ui_cfg: dict) -> None:
+    """Mode léger (jeu au premier plan) : animations coupées le temps qu'il dure,
+    puis de nouveau celles de la config `ui`."""
+    global LIGHT_MODE, ANIMATIONS
+    LIGHT_MODE = bool(on)
+    ANIMATIONS = _animations(ui_cfg)
 
 
 def uses_theme_colors(iface: Interface | None = None, keep: bool | None = None) -> bool:
@@ -480,12 +493,51 @@ def _derive(values: dict[str, str]) -> dict[str, str]:
     return values
 
 
+# --- Thème qui suit la musique -------------------------------------------------
+_cover_accent: str | None = None         # couleur de la pochette en cours, jamais écrite dans la config
+_applied_cover: str | None = None        # … et celle de la palette appliquée
+
+
+def set_cover_accent(value: str | None) -> None:
+    """Couleur de la pochette du morceau en cours (None : les couleurs de
+    l'utilisateur). Prise en compte au prochain set_theme()."""
+    global _cover_accent
+    _cover_accent = value
+
+
+def theme_is_stale(theme: str | None) -> bool:
+    """La palette appliquée n'est plus celle de ce thème et de cette pochette."""
+    return theme != _current_theme or _cover_accent != _applied_cover
+
+
+def cover_palette(values: dict[str, str], accent: str) -> dict[str, str]:
+    """Palette d'un thème aux couleurs d'une pochette : l'accent devient celui de la
+    pochette et les fonds en prennent une pointe. Le thème garde son caractère (sombre
+    ou clair, texte), et l'accent est éclairci ou assombri jusqu'à bien se lire."""
+    def tint(name: str, amount: float) -> str:
+        return _mix(QColor(values[name]), QColor(accent), amount).name()
+
+    text = values["TEXT_PRIMARY"]
+    window, column = tint("BG_WINDOW", 0.03), tint("BG_COLUMN", 0.05)
+    h, s, l, _a = QColor(accent).getHslF()
+    light, background = luminance(QColor(column)) > 0.4, QColor(column)
+    l = min(0.9, max(0.1, l))
+    color = QColor.fromHslF(max(h, 0.0), s, l)
+    while contrast(color, background) < MIN_ACCENT_CONTRAST and 0.05 < l < 0.95:
+        l += -0.02 if light else 0.02
+        color = QColor.fromHslF(max(h, 0.0), s, l)
+    return _derive(build_palette(window, column, color.name(), text))
+
+
 def look_palette(theme: str | None, iface: Interface | None = None,
                  keep_colors: bool | None = None) -> tuple[str, dict[str, str]]:
-    """(thème retenu, palette appliquée) : celle du thème, ou celle du style
-    d'interface s'il en a une et que l'utilisateur ne garde pas ses couleurs."""
+    """(thème retenu, palette appliquée) : celle du thème (aux couleurs de la pochette
+    en cours, si l'option est active), ou celle du style d'interface s'il en a une et
+    que l'utilisateur ne garde pas ses couleurs."""
     iface = INTERFACE if iface is None else iface
     theme, values = theme_palette(theme)
+    if _cover_accent:
+        values = cover_palette(values, _cover_accent)
     if not uses_theme_colors(iface, keep_colors):
         values = {**{k: v for k, v in values.items() if k not in _DERIVED},
                   **interface_palette(iface)}
@@ -495,10 +547,10 @@ def look_palette(theme: str | None, iface: Interface | None = None,
 def set_theme(theme: str | None) -> str:
     """Recolore la palette d'après le thème ; renvoie le thème appliqué (le
     thème par défaut si `theme` est inconnu). Appeler ensuite refresh()."""
-    global _current_theme
+    global _current_theme, _applied_cover
     theme, values = look_palette(theme)
     globals().update(values)
-    _current_theme = theme
+    _current_theme, _applied_cover = theme, _cover_accent
     return theme
 
 
@@ -831,7 +883,7 @@ def current_theme() -> str:
 # État de l'apparence, sauvegardé le temps d'un aperçu (previewing)
 _LOOK_STATE = (*_THEMED, *_DERIVED, "FONT_FAMILY", "FADER_STYLE", "VU_STYLE", "COLORS",
                "INTERFACE", "KEEP_COLORS", "DENSITY", "ORIENTATION", "ANIMATIONS", "USER_FONT",
-               "_user_colors", "_current_theme", "_panel_opacity")
+               "_user_colors", "_current_theme", "_applied_cover", "_panel_opacity")
 
 
 @contextmanager

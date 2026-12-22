@@ -10,6 +10,8 @@
     state.txt     écrit par le pont : projet, pistes, effets, carte son, accusés (~5 fois/s)
     fxlist.txt    écrit par le pont : plugins installés, sur demande
     spectrum.txt  écrit par le pont : spectre de chaque strip (~15 fois/s), si demandé
+    chain.txt     écrit par le pont : effets d'une strip, réglages compris, sur demande
+    load_*.txt    écrit par l'app   : effets à charger (effacé par le pont une fois lu)
   Une ligne par enregistrement, champs séparés par des tabulations,
   « \ », tabulation et retour à la ligne échappés en \\, \t, \n.
   Chaque fichier se termine par « END <n> » : un fichier lu pendant son
@@ -37,6 +39,7 @@ local CMD_PATH = DIR .. "/commands.txt"
 local STATE_PATH = DIR .. "/state.txt"
 local FXLIST_PATH = DIR .. "/fxlist.txt"
 local SPECTRUM_PATH = DIR .. "/spectrum.txt"
+local CHAIN_PATH = DIR .. "/chain.txt"
 
 local STATE_PERIOD = 0.2     -- s : écriture de l'état, sert aussi de battement de cœur
 local AUTOSAVE_PERIOD = 30   -- s : sauvegarde du projet s'il a été modifié
@@ -253,6 +256,90 @@ local function write_fxlist(request)
   write_file(FXLIST_PATH, table.concat(lines, "\n") .. "\n")
 end
 
+-- ------------------------------------------- chaîne d'effets à partager
+-- Bloc <FXCHAIN …> d'un état de piste, et ce qui l'entoure ; nil s'il n'y en a pas.
+-- Les données des plugins sont en base64 : une ligne qui commence par « < » ouvre
+-- toujours un bloc, une ligne « > » en ferme toujours un.
+local function split_chain(chunk)
+  local before, chain, after = {}, {}, {}
+  local depth, state = 0, "before"
+  for line in (chunk .. "\n"):gmatch("([^\n]*)\n") do
+    local text = line:match("^%s*(.-)%s*$")
+    if state == "before" and text:match("^<FXCHAIN%f[%s\0]") then state = "in" end
+    if state == "in" then
+      chain[#chain + 1] = text
+      if text:sub(1, 1) == "<" then
+        depth = depth + 1
+      elseif text == ">" then
+        depth = depth - 1
+        if depth == 0 then state = "after" end
+      end
+    elseif state == "before" then
+      before[#before + 1] = line
+    elseif text ~= "" then
+      after[#after + 1] = line
+    end
+  end
+  if state ~= "after" then return nil end
+  return table.concat(before, "\n"), table.concat(chain, "\n"), table.concat(after, "\n")
+end
+
+-- Fichier déposé par l'app : lu une fois, puis effacé
+local function take_file(name)
+  if not name:match("^load_[%w_]+%.txt$") then return nil end
+  local path = DIR .. "/" .. name
+  local data = read_file(path)
+  os.remove(path)
+  return data
+end
+
+local function write_chain(channel, request)
+  local body
+  local tr = find_track(channel)
+  if tr then
+    local ok, chunk = reaper.GetTrackStateChunk(tr, "", false)
+    if ok then
+      local _, chain = split_chain(chunk)
+      body = chain or "<FXCHAIN\n>"
+    end
+  end
+  write_file(CHAIN_PATH, "CHAIN " .. request .. "\n" .. (body or "ERROR") .. "\nEND " .. request .. "\n")
+end
+
+-- Effets d'un bloc <FXCHAIN …>, chargés sur une piste provisoire puis déplacés un par un
+-- à la fin de la piste de la strip : ses effets, son câblage et ses envois ne bougent pas.
+local function load_chain(channel, name, create, chain)
+  if not reaper.TrackFX_CopyToTrack then
+    error("cette version de REAPER ne sait pas déplacer un effet (5.95 ou plus récent)", 0)
+  end
+  local tr = find_track(channel)
+  if not tr and create ~= "1" then strip_track(channel) end   -- lève l'erreur explicite
+  local index = reaper.CountTracks(0)
+  reaper.InsertTrackAtIndex(index, false)
+  local tmp = reaper.GetTrack(0, index)
+  reaper.SetMediaTrackInfo_Value(tmp, "I_RECARM", 0)
+  reaper.SetMediaTrackInfo_Value(tmp, "B_MAINSEND", 0)
+  local loaded = 0
+  local ok, err = pcall(function()
+    local got, chunk = reaper.GetTrackStateChunk(tmp, "", false)
+    if not got then error("REAPER n'a pas donné l'état de la piste", 0) end
+    local before, _, after = split_chain(chunk)
+    if not before then                              -- piste neuve, sans effet : avant le « > » final
+      before, after = chunk:match("^(.*)\n(%s*>%s*)$")
+      if not before then error("état de piste inattendu", 0) end
+    end
+    reaper.SetTrackStateChunk(tmp, before .. "\n" .. chain .. "\n" .. after, false)
+    loaded = reaper.TrackFX_GetCount(tmp)
+    if loaded == 0 then error("REAPER n'a chargé aucun effet de cette chaîne", 0) end
+    tr = tr or create_track(channel, name)
+    for _ = 1, loaded do
+      reaper.TrackFX_CopyToTrack(tmp, 0, tr, reaper.TrackFX_GetCount(tr), true)
+    end
+  end)
+  reaper.DeleteTrack(tmp)
+  if not ok then error(err, 0) end
+end
+
 -- -------------------------------------------------------------- commandes
 local HANDLERS = {
   -- Donne le nom de la strip à sa piste si celle-ci n'a pas encore de nom
@@ -266,15 +353,51 @@ local HANDLERS = {
     local tr = find_track(a[1])
     if tr then reaper.GetSetMediaTrackInfo_String(tr, "P_NAME", a[2], true) end
   end,
-  add_fx = function(a)  -- canal, nom de la strip, création autorisée (1/0), plugin
+  -- canal, nom de la strip, création autorisée (1/0), plugin ; et pour un effet venu
+  -- d'une chaîne partagée : actif (1/0), fichier de ses réglages (« vst_chunk »)
+  add_fx = function(a)
+    local settings = a[6] and a[6] ~= "" and take_file(a[6]) or nil
     local tr = find_track(a[1])
     if not tr then
       if a[3] ~= "1" then strip_track(a[1]) end  -- lève l'erreur explicite
       tr = create_track(a[1], a[2])
     end
-    if reaper.TrackFX_AddByName(tr, a[4], false, -1) < 0 then
+    local fx = reaper.TrackFX_AddByName(tr, a[4], false, -1)
+    if fx < 0 then
       error("REAPER ne trouve pas le plugin « " .. a[4] .. " »", 0)
     end
+    local applied = true
+    if settings then
+      applied = reaper.TrackFX_SetNamedConfigParm ~= nil
+                and reaper.TrackFX_SetNamedConfigParm(tr, fx, "vst_chunk", settings)
+    end
+    if a[5] == "0" then reaper.TrackFX_SetEnabled(tr, fx, false) end
+    save_project()
+    if not applied then
+      error("« " .. a[4] .. " » est chargé avec ses réglages par défaut : REAPER n'a pas repris "
+            .. "ceux de la chaîne", 0)
+    end
+  end,
+  -- Chaîne partagée : effets d'une strip écrits dans chain.txt (canal, numéro de demande)
+  export_chain = function(a) write_chain(a[1], a[2]) end,
+  -- … et chargés à la suite des siens : canal, nom de la strip, création autorisée (1/0), fichier
+  load_chain = function(a)
+    local chain = take_file(a[4])
+    if not chain or not chain:match("^<FXCHAIN") then
+      error("la chaîne d'effets à charger est illisible", 0)
+    end
+    load_chain(a[1], a[2], a[3], (chain:gsub("%s+$", "")))
+    save_project()
+  end,
+  -- Chaîne remplacée : retire les `a[2]` premiers effets, seulement si d'autres ont suivi
+  drop_fx = function(a)
+    local tr, count = strip_track(a[1]), tonumber(a[2]) or 0
+    local user_fx = {}
+    for i = 0, reaper.TrackFX_GetCount(tr) - 1 do
+      if not is_analyzer(tr, i) then user_fx[#user_fx + 1] = i end
+    end
+    if #user_fx <= count then error("rien n'a été chargé : tes effets sont gardés", 0) end
+    for n = count, 1, -1 do reaper.TrackFX_Delete(tr, user_fx[n]) end
     save_project()
   end,
   remove_fx = function(a)

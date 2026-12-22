@@ -30,7 +30,7 @@ import logging
 from dataclasses import dataclass
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QObject, QTimer, Signal
 
 log = logging.getLogger(__name__)
 
@@ -131,6 +131,7 @@ class EffectsHost(QObject):
     installed_fx_ready = Signal(object)   # list[(nom, ident)] ou None
     command_failed = Signal(str)
     spectrum_changed = Signal(object)     # list[list[dB] | None] : bandes de chaque strip
+    chain_ready = Signal(object)          # ChainReply : réponse à request_chain (core/chain_file.py)
 
     kind = HOST_NONE
     process_key: str | None = None        # processus géré par ProcessManager
@@ -139,6 +140,7 @@ class EffectsHost(QObject):
     has_projects = False                  # projets ouvrables depuis REKA (REAPER)
     has_audio_device = False              # carte son lisible (REAPER)
     has_spectrum = False                  # analyseur de spectre des strips (moteur REKA)
+    can_share_chain = False               # effets d'une strip enregistrables dans un fichier .rekafx
     add_label = "+ Ajouter un effet"      # texte de l'emplacement libre au survol
     empty_hint = ""                       # texte d'une strip sans effet
 
@@ -240,6 +242,24 @@ class EffectsHost(QObject):
 
     def toggle_fx_ui(self, strip: int, fx_index: int) -> None:
         pass
+
+    # --------------------------------------------------- chaîne à partager
+    def request_chain(self, strip: int) -> str:
+        """Demande les effets d'une strip, réglages compris. Renvoie le numéro de la
+        demande ; la réponse (ChainReply) arrive plus tard par `chain_ready`."""
+        return ""
+
+    def check_chain(self, effects: list) -> list:
+        """Un ChainCheck par effet : est-il installé sur ce PC, avec quels réglages ?"""
+        return []
+
+    def load_chain(self, strip: int, effects: list, replace: bool = False) -> None:
+        """Ajoute ces effets (ChainFx) à la suite de ceux de la strip, ou à leur place."""
+
+    def _reply_chain(self, reply) -> None:
+        """Réponse d'un moteur qui connaît déjà la chaîne : livrée après l'appel en cours,
+        pour que l'appelant ait eu le temps de noter le numéro de sa demande."""
+        QTimer.singleShot(0, self, lambda: self.chain_ready.emit(reply))
 
     def open_project(self, path) -> None:
         pass

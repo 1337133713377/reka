@@ -6,7 +6,8 @@ REKA parle au client Discord installé sur le PC, par son canal local
 (« RPC ») : le tube nommé \\\\.\\pipe\\discord-ipc-0…9 sous Windows, un socket
 Unix ailleurs. Rien ne passe par un serveur de REKA.
 
-- Rich Presence : il suffit de l'identifiant d'une application Discord
+- Rich Presence : le nombre de VST actifs, la musique en cours ou un texte fixe,
+  au choix (live_mode). Il suffit de l'identifiant d'une application Discord
   (Application ID) ; celle de REKA est utilisée par défaut. Aucune autorisation
   n'est demandée.
 - Micro synchronisé : Discord réserve la lecture et le réglage du micro aux
@@ -80,6 +81,15 @@ DIRECTIONS = {
     TO_DISCORD: "REKA → Discord seulement",
     FROM_DISCORD: "Discord → REKA seulement",
 }
+# Profil vivant (config discord.live) : ce que montre la Rich Presence
+LIVE_VST, LIVE_MUSIC, LIVE_TEXT = "vst", "music", "text"
+LIVE_MODES = {
+    LIVE_VST: "Le nombre de VST actifs",
+    LIVE_MUSIC: "La musique en cours (sinon le nombre de VST actifs)",
+    LIVE_TEXT: "Un texte fixe",
+}
+DEFAULT_LINES = {"details": "Vst", "state": "talking"}      # comme config.json
+PRESENCE_BURST, PRESENCE_WINDOW_S = 4, 20.0    # Discord accepte 5 activités par 20 s
 ECHO_GUARD_S = 0.6                       # valeur périmée de Voicemeeter ignorée après un changement
 TOKEN_KEYS = ("access_token", "refresh_token", "token_expires")
 
@@ -142,13 +152,38 @@ def mute_direction(cfg: dict) -> str:
     return value if value in DIRECTIONS else BOTH
 
 
-def presence_from_config(cfg: dict, fallback_state: str = "", start: int = 0) -> "Presence":
+def live_mode(cfg: dict) -> str:
+    """Ce que montre le profil : un des LIVE_MODES. Tant que rien n'est choisi, le nombre
+    de VST actifs, sauf si l'utilisateur a écrit son propre texte. La musique, elle, n'est
+    jamais montrée sans avoir été choisie."""
+    section = cfg.get("discord") or {}
+    if section.get("live") in LIVE_MODES:
+        return section["live"]
+    own_text = any(section.get(key, text) != text for key, text in DEFAULT_LINES.items())
+    return LIVE_TEXT if own_text else LIVE_VST
+
+
+def shows_music(cfg: dict) -> bool:
+    """Le profil Discord a besoin de la musique en cours."""
+    return DiscordSettings.from_config(cfg).presence and live_mode(cfg) == LIVE_MUSIC
+
+
+def presence_from_config(cfg: dict, fallback_state: str = "", start: int = 0, music=None,
+                         effects: int = 0) -> "Presence":
     """Les deux lignes choisies dans les réglages (discord.details / discord.state).
     Une ligne vide reprend le texte d'origine : « Console de mixage audio », et
-    les moteurs de la session (`fallback_state`)."""
-    section = cfg.get("discord") or {}
-    return Presence(details=_line(section.get("details") or "") or Presence.details,
-                    state=_line(section.get("state") or "") or fallback_state, start=start)
+    les moteurs de la session (`fallback_state`).
+
+    Profil vivant (live_mode) : le morceau en cours (`music`, un MediaInfo) prend les
+    deux lignes tant qu'il joue ; sinon le nombre d'effets actifs prend la première."""
+    section, mode = cfg.get("discord") or {}, live_mode(cfg)
+    details = _line(section.get("details") or "") or Presence.details
+    state = _line(section.get("state") or "") or fallback_state
+    if mode == LIVE_MUSIC and music is not None and music.playing and music.title:
+        details, state = _line(f"♪ {music.title}"), _line(music.artist) or state
+    elif mode != LIVE_TEXT and effects > 0:
+        details = f"{effects} VST actif{'s' if effects > 1 else ''}"
+    return Presence(details=details, state=state, start=start)
 
 
 def _line(text: str) -> str:
@@ -590,6 +625,7 @@ class DiscordClient(DiscordBackend):
         self._settings = settings or DiscordSettings()
         self._generation = 0              # augmente quand la connexion doit être refaite
         self._presence: Presence | None = None
+        self._presence_times: list[float] = []   # (thread) activités envoyées récemment
         self._mute_wanted: bool | None = None
         self._tokens = dict(tokens or {})
         self._declined = False            # autorisation refusée : on ne redemande pas tout seul
@@ -745,6 +781,13 @@ class DiscordClient(DiscordBackend):
             wanted = self._presence if self._settings.presence else None
         if wanted == sent:
             return sent
+        # Morceaux passés à la suite : au-delà de la limite de Discord, seul le dernier part.
+        # Effacer l'activité (option décochée) n'attend jamais
+        now = time.monotonic()
+        self._presence_times = [t for t in self._presence_times if now - t < PRESENCE_WINDOW_S]
+        if wanted is not None and len(self._presence_times) >= PRESENCE_BURST:
+            return sent
+        self._presence_times.append(now)
         args: dict = {"pid": os.getpid()}
         if wanted is not None:
             args["activity"] = wanted.activity()
