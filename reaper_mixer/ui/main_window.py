@@ -13,6 +13,8 @@ Pulse : elle garde l'état des strips et le câblage vers les moteurs, que Pulse
 reçoit aussi (_pulse_call). On passe de l'un à l'autre à chaud (set_view).
 
 Aussi : volume par application (bouton « Apps » des strips virtuelles),
+mode léger quand un jeu est au premier plan (_on_game), couleurs qui suivent la
+musique (ui/cover_theme.py), chaînes d'effets à partager (ui/chain_share.py),
 mises à jour (vérification au démarrage puis régulière, pill dans le Master),
 Discord (Rich Presence, micro synchronisé avec le Muet d'une strip) et
 export / import de toute la config dans un fichier .reka.
@@ -38,16 +40,18 @@ from core import backup, config, listening
 from core.app_volume import AppVolumeBackend, NullAppVolumes
 from core.cover_art import CoverFinder
 from core.discord_rpc import (TOKEN_KEYS, DiscordBackend, DiscordSettings, DiscordStatus, MuteLink,
-                              Presence, music_label, mute_direction, presence_from_config, shares_music,
-                              vst_label)
+                              Presence, mute_direction, presence_from_config, shown_song, shows_music)
 from core.effects import HOST_APO, HOST_NONE, HOST_REAPER, HOST_REKA
 from core.engine_load import EngineLoadMonitor
-from core.media import MediaBackend, NullMedia
+from core.game_mode import GameWatcher
+from core.media import MediaBackend, MediaInfo, NullMedia
 from core.process_manager import installed_voicemeeter_kinds, is_blank_project, reaper_project
 from core.updater import UpdateChecker, UpdateInfo
 from core.voicemeeter_ctrl import DEFAULT_ROUTING, MixerLevels, MixerParams
 from ui import decor, interfaces, styles
 from ui.app_mixer import AppMixerPopup
+from ui.chain_share import ChainSharing
+from ui.cover_theme import CoverTheme
 from ui.fx_pill import format_cost
 from ui.master_widget import MasterWidget
 from ui.project_dialog import ProjectDialog
@@ -76,11 +80,12 @@ APP_COUNT_MS = 2000           # nombre d'applications affiché sur les boutons �
 ENGINE_STATE_MS = 2000        # état des boutons Voicemeeter / REAPER (fenêtre affichée ?)
 ENGINE_NAMES = {"voicemeeter": "Voicemeeter", "reaper": "REAPER"}
 MEDIA_RESYNC_MS = 1500        # lecture / pause : état relu si l'application n'a pas réagi
-PRESENCE_DELAY_MS = 1000      # profil Discord : changements regroupés (morceau suivant, VST ajoutés…)
 MEASURE_WINDOW_MS = 2500      # mesure d'un plugin : durée de chaque relevé (avec, puis sans)
 MEASURE_SETTLE_MS = 500       # … et pause après sa désactivation
 UPDATE_FIRST_CHECK_MS = 8000  # première vérification des mises à jour après l'ouverture
 DEFAULT_UPDATE_HOURS = 6
+LIGHT_DISPLAY_S = 0.2         # mode léger (jeu au premier plan) : niveaux redessinés 5 fois/s
+LIGHT_SLOWDOWN = 5            # … et relevés d'affichage 5 fois plus espacés
 EXPORT_SAVE_MS = 1200         # export : le temps que REAPER enregistre son projet
 
 
@@ -229,7 +234,8 @@ class MainWindow(QMainWindow):
                  apps: AppVolumeBackend | None = None, updater: UpdateChecker | None = None,
                  media: MediaBackend | None = None, load: EngineLoadMonitor | None = None,
                  discord: DiscordBackend | None = None, listen=None,
-                 covers: CoverFinder | None = None, parent: QWidget | None = None) -> None:
+                 games: GameWatcher | None = None, covers: CoverFinder | None = None,
+                 parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._cfg = cfg
         self._listen = listen            # écoute au casque (core/listening.ListenController)
@@ -239,11 +245,7 @@ class MainWindow(QMainWindow):
         self._started_at = int(time.time())
         self._covers = covers            # pochettes du profil Discord (None : logo de REKA seul)
         if covers is not None:
-            covers.found.connect(self._refresh_presence)
-        self._presence_timer = QTimer(self)
-        self._presence_timer.setSingleShot(True)
-        self._presence_timer.setInterval(PRESENCE_DELAY_MS)
-        self._presence_timer.timeout.connect(self._refresh_presence)
+            covers.found.connect(self._show_presence)
         self._keep_state = False         # config importée : l'état de la console n'y est plus écrit
         self._load = load                # charge CPU / GPU du moteur d'effets (None : pas mesurée)
         self._fx_costs: dict[str, float] = {}   # charge mesurée par plugin (% d'un cœur)
@@ -255,6 +257,9 @@ class MainWindow(QMainWindow):
         self._processes = processes
         self._apps = apps or NullAppVolumes()
         self._media = media or NullMedia()
+        self._cover_theme = CoverTheme(self)       # couleurs de la pochette (option)
+        self._games = games or GameWatcher(parent=self)     # jeu au premier plan : mode léger
+        self._drawn_at: dict[str, float] = {}      # mode léger : dernier dessin des niveaux
         self._updater = updater
         self._update: UpdateInfo | None = None
         self._app_mixer: AppMixerPopup | None = None
@@ -315,8 +320,9 @@ class MainWindow(QMainWindow):
         self.master.media.previousRequested.connect(self._media.previous)
         self.master.media.nextRequested.connect(self._media.next)
         self.master.media.playPauseRequested.connect(self._on_media_play)
-        self._media.changed.connect(self.master.media.set_info)
-        self._media.changed.connect(self._queue_presence)
+        self._media.changed.connect(self._on_media)
+        self._cover_theme.changed.connect(self.apply_appearance)
+        self._games.changed.connect(self._on_game)
         # REAPER seulement s'il applique les effets (FL Studio / APO : bouton Projet)
         self.master.set_engines([(key, ENGINE_NAMES[key]) for key in ("voicemeeter", "reaper")
                                  if key == "voicemeeter" or reaper.kind == HOST_REAPER])
@@ -338,6 +344,7 @@ class MainWindow(QMainWindow):
         reaper.project_changed.connect(self._on_project)
         reaper.command_failed.connect(self.toast.show_message)
         reaper.spectrum_changed.connect(self._on_spectrum)
+        self._chains = ChainSharing(self, reaper)      # effets d'une entrée dans un fichier .rekafx
         for strip in self.strips:
             self._configure_fx(strip.index, strip)
         if load is not None:
@@ -365,7 +372,7 @@ class MainWindow(QMainWindow):
         self._discord.muteChanged.connect(self._on_discord_mute)
         self._discord.statusChanged.connect(self._on_discord_status)
         self._discord.tokensChanged.connect(self._on_discord_tokens)
-        self._refresh_presence()
+        self._show_presence()
         self._discord.start()
 
         # Volume par application : nombre d'applications sur chaque bouton « Apps »
@@ -416,6 +423,8 @@ class MainWindow(QMainWindow):
         strip.fxRemoveRequested.connect(self._remove_effect)
         strip.fxMoveRequested.connect(self.move_effect)
         strip.fxMeasureRequested.connect(self.measure_effect)
+        strip.chainSaveRequested.connect(self.save_chain)
+        strip.chainLoadRequested.connect(self.load_chain)
 
     # ------------------------------------------------------- moteurs → UI
     def _on_params(self, params: MixerParams) -> None:
@@ -426,7 +435,40 @@ class MainWindow(QMainWindow):
         self._sync_mute(params)
         self._pulse_call("on_params", params)
 
+    def _due(self, what: str) -> bool:
+        """Faut-il redessiner ces mesures ? Toujours, sauf en mode léger (5 fois/s)."""
+        if not styles.LIGHT_MODE:
+            return True
+        now = time.monotonic()
+        if now - self._drawn_at.get(what, 0.0) < LIGHT_DISPLAY_S:
+            return False
+        self._drawn_at[what] = now
+        return True
+
+    def _on_game(self, playing: bool) -> None:
+        """Jeu au premier plan (ou parti) : animations et affichage seulement. Ni le son, ni
+        les commandes, ni le Muet synchronisé avec Discord ne passent par ici."""
+        log.info("Mode léger : %s", "un jeu est au premier plan" if playing else "fin")
+        styles.set_light_mode(playing, self._cfg.get("ui", {}))
+        self._cover_theme.hold(playing)
+        factor = LIGHT_SLOWDOWN if playing else 1
+        self._app_timer.setInterval(APP_COUNT_MS * factor)
+        self._engine_timer.setInterval(ENGINE_STATE_MS * factor)
+        self.master.apply_interface()
+        self._pulse_call("refresh_animations")
+        self._pulse_call("log", "Mode léger : un jeu est au premier plan" if playing
+                         else "Mode léger terminé : affichage normal")
+
+    def _update_games(self) -> None:
+        """Jeux surveillés si l'option est active (réglages → Interface)."""
+        if bool(self._cfg.get("ui", {}).get("game_mode", True)):
+            self._games.start()
+        else:
+            self._games.stop()
+
     def _on_levels(self, levels: MixerLevels) -> None:
+        if not self._due("levels"):
+            return
         if self._view == interfaces.PULSE:            # console cachée : seul Pulse se redessine
             self._pulse_call("on_levels", levels)
             return
@@ -457,7 +499,8 @@ class MainWindow(QMainWindow):
         section.configure_effects(reaper.add_label, reaper.strip_hint(index), reaper.manages_fx,
                                   *self._chain_tooltips())
         measurable = load is not None and load.can_measure and reaper.manages_fx
-        section.set_fx_abilities(bool(getattr(reaper, "can_move_fx", False)), measurable)
+        section.set_fx_abilities(bool(getattr(reaper, "can_move_fx", False)), measurable,
+                                 bool(getattr(reaper, "can_share_chain", False)))
 
     def _sync_fx(self, index: int, section) -> None:
         """Plugins, moteur joignable et latence d'une zone d'effets, d'après la piste de la strip."""
@@ -487,8 +530,8 @@ class MainWindow(QMainWindow):
             self._sync_fx(index, section)
         self._show_fx_costs()
         self.update_inserts()
+        self._show_presence()              # nombre de VST actifs sur le profil Discord
         self._pulse_call("on_tracks", self._tracks)
-        self._queue_presence()
 
     def _on_vm_connection(self, ok: bool) -> None:
         self._vm_ok = ok
@@ -585,44 +628,51 @@ class MainWindow(QMainWindow):
         # Le bouton a basculé tout de suite ; si l'application n'a pas suivi, on le remet
         QTimer.singleShot(MEDIA_RESYNC_MS, self, lambda: self.master.media.set_info(self._media.current))
 
+    def _on_media(self, info: MediaInfo | None) -> None:
+        """Autre morceau, lecture ou pause : lecteur, couleurs et profil Discord suivent."""
+        self.master.media.set_info(info)
+        self._cover_theme.set_cover(info.cover if info is not None else b"")
+        self._show_presence()
+
     def _update_media(self) -> None:
         """Lecteur du Master : affiché si les contrôles média répondent et si
-        l'option est active (réglages → Apparence). La musique est aussi suivie,
-        lecteur caché, si elle est montrée sur le profil Discord."""
-        show = self._media.available and bool(self._cfg.get("ui", {}).get("show_media", True))
-        if show or (self._media.available and shares_music(self._cfg)):
+        l'option est active (réglages → Apparence). La musique est lue aussi, sans
+        être affichée, pour le thème qui la suit et le profil Discord."""
+        ui_cfg = self._cfg.get("ui", {})
+        show = self._media.available and bool(ui_cfg.get("show_media", True))
+        if show or (self._media.available and (ui_cfg.get("music_theme") or shows_music(self._cfg))):
             self._media.start()
+            self.master.media.set_info(self._media.current)
         else:
             self._media.stop()
-        if show:
-            self.master.media.set_info(self._media.current)
         self.master.media.setVisible(show)
 
     # --------------------------------------------------------------- Discord
-    def _presence(self, cover: str) -> Presence:
-        """Ce que le profil Discord affiche : les deux lignes des réglages, le nombre
-        de VST, la musique en cours et sa pochette, les moteurs de la session, depuis
-        le lancement."""
+    def _presence(self, cover: str = "") -> Presence:
+        """Ce que le profil Discord affiche, depuis le lancement : le nombre de VST actifs,
+        la musique en cours (et sa pochette, `cover`) ou les deux lignes des réglages (une
+        ligne 2 vide montre les moteurs de la session)."""
         label = getattr(getattr(self._vm, "edition", None), "label", "Voicemeeter").split(" (")[0]
         if self._reaper.kind != HOST_NONE:
             label += f" · {self._reaper.label}"
-        vst = vst_label(self._tracks) if self._reaper_ok else ""     # moteur fermé : nombre inconnu
-        return presence_from_config(self._cfg, label, self._started_at, vst, self._media.current, cover)
+        return presence_from_config(self._cfg, label, self._started_at,
+                                    music=self._media.current if shows_music(self._cfg) else None,
+                                    effects=self.active_effects(), cover=cover)
 
-    def _queue_presence(self, *_args) -> None:
-        """Musique ou VST changés : le profil est mis à jour un instant plus tard, en une fois."""
-        if not self._presence_timer.isActive():
-            self._presence_timer.start()
+    def active_effects(self) -> int:
+        """Plugins qui traitent le son : ni en bypass, ni sur une chaîne coupée. Les petits
+        effets JS de REAPER ne sont pas des VST : ils ne comptent pas."""
+        return sum(fx.enabled and not fx.name.startswith("JS:")
+                   for track in self._tracks if track is not None and track.fx_enabled for fx in track.fx)
 
-    def _refresh_presence(self) -> None:
-        # Pochette cherchée en ligne seulement si elle va être montrée : musique partagée, en
-        # lecture, et Discord ouvert. Le morceau et sa pochette partent ensemble.
-        cover = ""
-        if (self._covers is not None and self._discord.status.connected and shares_music(self._cfg)
-                and music_label(self._media.current)):
-            cover = self._covers.lookup(self._media.current)
+    def _show_presence(self) -> None:
+        # Pochette cherchée en ligne seulement si elle va être vue : morceau montré, Discord
+        # ouvert. Le morceau et sa pochette partent ensemble.
+        cover, song = "", shown_song(self._cfg, self._media.current)
+        if song is not None and self._covers is not None and self._discord.status.connected:
+            cover = self._covers.lookup(song)
             if cover is None:
-                return                    # recherche en cours : rappelé par covers.found
+                return                     # recherche en cours : rappelé par covers.found
         self._discord.set_presence(self._presence(cover))
 
     def _mute_strip(self) -> int | None:
@@ -659,7 +709,7 @@ class MainWindow(QMainWindow):
 
     def _on_discord_status(self, status: DiscordStatus) -> None:
         if status.connected:
-            self._queue_presence()        # Discord vient de s'ouvrir : la pochette peut être cherchée
+            self._show_presence()          # Discord vient de s'ouvrir : la pochette peut être cherchée
         if not status.voice:
             self._discord_mute = None
             self._mute_link.discord_lost()
@@ -673,9 +723,9 @@ class MainWindow(QMainWindow):
 
     def apply_discord(self) -> None:
         """Réglages Discord modifiés : appliqués tout de suite."""
-        self._update_media()              # la musique est suivie si le profil la montre
         self._discord.configure(DiscordSettings.from_config(self._cfg))
-        self._refresh_presence()
+        self._update_media()               # la musique n'est lue que si quelqu'un s'en sert
+        self._show_presence()
         # Canal ou sens changé : les deux états sont comparés de nouveau
         self._mute_link.reset(mute_direction(self._cfg))
         if self._params is not None:
@@ -868,6 +918,19 @@ class MainWindow(QMainWindow):
             return False
         host.set_device(index, name.strip())
         return True
+
+    # ------------------------------------------------- chaîne d'effets à partager
+    @property
+    def persistent(self) -> bool:
+        """Faux en mode démo : rien n'est écrit dans %APPDATA%/REKA."""
+        return self._persist
+
+    def save_chain(self, index: int) -> None:
+        """Effets d'une entrée → fichier .rekafx à envoyer à un ami."""
+        self._chains.save(index)
+
+    def load_chain(self, index: int) -> None:
+        self._chains.load(index)
 
     def _open_effect(self, index: int, fx_index: int) -> None:
         self._reaper.toggle_fx_ui(index, fx_index)
@@ -1089,7 +1152,10 @@ class MainWindow(QMainWindow):
         ui_cfg = self._cfg.get("ui", {})
         theme = ui_cfg.get("theme", styles.DEFAULT_THEME)
         changed = styles.configure(ui_cfg)   # style d'interface, police, faders / VU, disposition
-        if changed or theme != styles.current_theme():
+        current = self._media.current
+        self._cover_theme.configure(bool(ui_cfg.get("music_theme", False)) and self._media.available,
+                                    current.cover if current is not None else b"")
+        if changed or styles.theme_is_stale(theme):
             styles.set_theme(theme)          # la palette dépend du style d'interface
             changed = True
         self.background.set_image(background_image_path(self._cfg),
@@ -1106,6 +1172,7 @@ class MainWindow(QMainWindow):
         self._pulse_call("apply_appearance")      # l'écran Pulse prend le même thème, les mêmes couleurs
         self._update_media()
         self._update_load()
+        self._update_games()
         if changed:
             # Widgets dessinés à la main : ils relisent la palette en se redessinant
             self.toast.refresh_style()
@@ -1124,6 +1191,8 @@ class MainWindow(QMainWindow):
 
     def _on_spectrum(self, bands: list) -> None:
         """Bandes de chaque strip : vers l'écran affiché (console ou lignes de Pulse)."""
+        if not self._due("spectrum"):
+            return
         if self._view == interfaces.PULSE:
             self._pulse_call("on_spectrum", bands)
             return
@@ -1401,6 +1470,8 @@ class MainWindow(QMainWindow):
         for legacy in ("width", "height"):   # remplacés par « geometry »
             ui_cfg.pop(legacy, None)
         self._save_config()
+        self._games.stop()
+        self._cover_theme.configure(False, b"")
         self._discord.stop()
         self._media.stop()
         if self._load is not None:

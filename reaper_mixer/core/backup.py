@@ -13,9 +13,8 @@ Le fichier est une archive zip :
                     chaque strip et les réglages de chaque plugin (VST2 / VST3).
 
 Ce qui est propre au PC n'est pas exporté, et n'est pas touché par un import :
-chemins des moteurs, taille de la fenêtre, mise à jour ignorée, les secrets
-Discord (Client Secret, jetons) et l'accord pour montrer sa musique sur Discord.
-Un fichier .reka peut donc être partagé.
+chemins des moteurs, taille de la fenêtre, mise à jour ignorée, et les secrets
+Discord (Client Secret, jetons). Un fichier .reka peut donc être partagé.
 
 Un import ne fait confiance à rien : tailles limitées, seuls les fichiers
 attendus sont lus (jamais d'extraction dans un chemin venu de l'archive), et
@@ -66,7 +65,7 @@ LOCAL_KEYS: tuple[tuple[str, str], ...] = (
     ("update", "skipped_build"), ("update", "url"),
     ("discord", "client_secret"), ("discord", "access_token"),
     ("discord", "refresh_token"), ("discord", "token_expires"),
-    ("discord", "show_music"),        # un .reka partagé ne publie pas la musique de qui l'importe
+    ("discord", "live"),              # montrer sa musique : un choix personnel, jamais importé
 )
 
 
@@ -214,6 +213,9 @@ def read_backup(path: Path) -> Backup:
             manifest = _json_member(archive, MANIFEST)
             if manifest.get("app") != config.APP_NAME:
                 raise BackupError("Ce fichier n'est pas une sauvegarde REKA.")
+            if manifest.get("type") == "chain":          # core/chain_file.py (.rekafx)
+                raise BackupError("Ce fichier est une chaîne d'effets : charge-la avec le menu « ⋯ » "
+                                  "de la zone Effets d'une entrée.")
             try:
                 file_format = int(manifest.get("format", 0))
             except (TypeError, ValueError):

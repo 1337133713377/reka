@@ -20,6 +20,14 @@ def appdata(tmp_path, monkeypatch):
     return path
 
 
+@pytest.fixture(autouse=True)
+def no_game(monkeypatch):
+    """La fenêtre au premier plan de la machine de test ne met jamais REKA en mode léger."""
+    from core import game_mode
+
+    monkeypatch.setattr(game_mode, "read_foreground", lambda: None)
+
+
 @pytest.fixture(scope="session")
 def qapp():
     from PySide6.QtWidgets import QApplication
@@ -54,6 +62,20 @@ def pump(app, seconds: float) -> None:
     while time.monotonic() < end:
         app.processEvents()
         time.sleep(0.01)
+
+
+def wait_for(app, condition, timeout: float = 10.0) -> bool:
+    """Fait tourner la boucle Qt jusqu'à ce que `condition()` soit vraie. À préférer à
+    pump() pour attendre un résultat : les machines de build sont parfois très lentes."""
+    import time
+
+    end = time.monotonic() + timeout
+    while not condition():
+        if time.monotonic() > end:
+            return False
+        app.processEvents()
+        time.sleep(0.01)
+    return True
 
 
 @pytest.fixture

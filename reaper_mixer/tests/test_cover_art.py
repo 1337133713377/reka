@@ -1,28 +1,19 @@
 """Pochette de l'album pour Discord : choix du bon morceau, recherche en arrière-plan."""
 
 import threading
-import time
 
 import pytest
 
-from conftest import pump
-from core import cover_art
+from conftest import pump, wait_for
+from core import config, cover_art
 from core.cover_art import CoverFinder, best_cover, candidates
+from core.discord_rpc import LIVE_MUSIC, LIVE_VST, DiscordStatus, Presence, presence_from_config
 from core.media import MediaInfo
 
 
 def track(title, artist, album="Album", cover="https://img.example/a.jpg"):
     """Un morceau, comme dans la réponse de Deezer."""
     return {"title": title, "artist": {"name": artist}, "album": {"title": album, "cover_big": cover}}
-
-
-def wait_for(qapp, condition, timeout: float = 4.0) -> bool:
-    end = time.monotonic() + timeout
-    while time.monotonic() < end:
-        pump(qapp, 0.02)
-        if condition():
-            return True
-    return False
 
 
 def test_candidates():
@@ -124,6 +115,25 @@ def test_search_reads_deezer_answer(monkeypatch):
         cover_art.search_deezer("x")
 
 
+def test_profile_image(cfg):
+    song = MediaInfo("Néons de minuit", "Les Ondes", "Nuit blanche", playing=True)
+    url = "https://img.example/nuit.jpg"
+
+    def assets(**values):
+        return presence_from_config(cfg, "Voicemeeter", **values).activity()["assets"]
+
+    reka = f"REKA {config.APP_VERSION}"
+    cfg["discord"]["live"] = LIVE_VST                 # musique pas choisie : le logo seul
+    assert assets(music=song, effects=4, cover=url) == {"large_image": "reka", "large_text": reka}
+    cfg["discord"]["live"] = LIVE_MUSIC               # pochette en grand, logo en petit rond
+    assert assets(music=song, effects=4, cover=url) == {
+        "large_image": url, "large_text": "Nuit blanche",
+        "small_image": "reka", "small_text": f"{reka} · 4 VST actifs"}
+    assert "small_image" not in assets(music=song, effects=4)               # pochette introuvable
+    assert assets(cover=url) == {"large_image": "reka", "large_text": reka}      # rien ne joue
+    assert "large_text" not in Presence(cover=url).activity()["assets"]     # album inconnu
+
+
 def test_console_shows_cover_on_profile(qapp, cfg):
     from core.demo import DemoProcesses, DemoReaper, DemoVoicemeeter
     from core.discord_rpc import DemoDiscord, DiscordSettings
@@ -139,23 +149,32 @@ def test_console_shows_cover_on_profile(qapp, cfg):
     discord = DemoDiscord(DiscordSettings.from_config(cfg))
     window = MainWindow(cfg=cfg, vm=DemoVoicemeeter(cfg), reaper=DemoReaper(cfg), processes=DemoProcesses(),
                         persist=False, media=DemoMedia(), discord=discord, covers=CoverFinder(search))
-    window._presence_timer.setInterval(20)
     try:
         pump(qapp, 0.2)
-        assert queries == []                          # musique pas partagée : rien n'est cherché
-        cfg["discord"]["show_music"] = True
+        assert queries == []                          # musique pas choisie : rien n'est cherché
+        cfg["discord"]["live"] = LIVE_MUSIC
         window.apply_discord()
         assert wait_for(qapp, lambda: discord.presence.cover == "https://img/nuit.jpg")
-        assert discord.presence.state == "♪ Néons de minuit — Les Ondes"
+        assert (discord.presence.details, discord.presence.state) == ("♪ Néons de minuit", "Les Ondes")
         assert discord.presence.album == "Nuit blanche"
 
         window._media.next()                          # inconnu de Deezer : logo de REKA seul
-        assert wait_for(qapp, lambda: discord.presence.state == "♪ Ligne de basse — Studio 206")
+        assert wait_for(qapp, lambda: discord.presence.details == "♪ Ligne de basse")
         assert discord.presence.cover == "" and len(queries) == 2
         window._media.previous()
-        assert wait_for(qapp, lambda: discord.presence.cover == "https://img/nuit.jpg")
+        assert discord.presence.cover == "https://img/nuit.jpg"       # déjà cherchée
         window._media.play_pause()                    # en pause : plus de pochette
-        assert wait_for(qapp, lambda: discord.presence.cover == "")
-        assert discord.presence.state == "talking" and len(queries) == 2
+        assert discord.presence.cover == "" and not discord.presence.details.startswith("♪")
+        assert len(queries) == 2
+
+        # Discord fermé : rien n'est cherché ; à son ouverture, la pochette arrive
+        window._media.play_pause()
+        discord._set_status(DiscordStatus())
+        window._media.next()
+        window._media.next()
+        pump(qapp, 0.1)
+        assert discord.presence.details == "♪ Retour au calme" and len(queries) == 2
+        discord._set_status(DiscordStatus(True))
+        assert wait_for(qapp, lambda: len(queries) == 3)
     finally:
         window.close()

@@ -27,17 +27,22 @@ Sous Windows, le nom est résolu en GUID de périphérique, sans ambiguïté.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import logging
 import os
 import re
 import struct
 import sys
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QProcess
 
 from core import config
+from core.chain_file import (MISSING, PRESENT, UNSUPPORTED, VST2, ChainCheck, ChainFx, ChainReply,
+                             file_key, file_name)
 from core.effects import HOST_APO, EffectsHost
 from core.reaper_ctrl import FxInfo, TrackInfo
 from core.voicemeeter_ctrl import edition, strip_map
@@ -284,6 +289,30 @@ def parse_settings(text: str) -> dict[tuple[str, str, int], str]:
     return settings
 
 
+_CHUNK = re.compile(r'\s*ChunkData\s+"?([A-Za-z0-9+/=]+)"?\s*')
+
+
+def settings_to_state(settings: str) -> str:
+    """Réglages d'un plugin dans reka.txt (« ChunkData "…" ») → format commun aux
+    moteurs (VST2 de reka-host, en base64). "" s'ils sont écrits autrement."""
+    match = _CHUNK.fullmatch(settings)
+    if match is None:
+        return ""
+    try:
+        return base64.b64encode(b"RKC2" + base64.b64decode(match.group(1), validate=True)).decode("ascii")
+    except (binascii.Error, ValueError):
+        return ""
+
+
+def state_to_settings(state: str) -> str:
+    """Inverse de settings_to_state. Le texte est refait à partir des octets : rien d'un
+    fichier partagé n'est recopié tel quel dans la configuration d'Equalizer APO."""
+    data = base64.b64decode(state) if state else b""
+    if data[:4] != b"RKC2" or len(data) == 4:
+        return ""
+    return f'ChunkData "{base64.b64encode(data[4:]).decode("ascii")}"'
+
+
 def plugin_keys(chain: ApoChain, endpoints: list[Endpoint]) -> list[tuple[str, str, int]]:
     """Clé des réglages de chaque plugin d'une chaîne, comme parse_settings() :
     (motif du périphérique, bibliothèque, n-ième occurrence)."""
@@ -377,6 +406,7 @@ class ApoController(EffectsHost):
     kind = HOST_APO
     manages_fx = True
     can_move_fx = True
+    can_share_chain = True
 
     def __init__(self, cfg: dict, parent: QObject | None = None,
                  endpoints: list[Endpoint] | None = None) -> None:
@@ -472,6 +502,54 @@ class ApoController(EffectsHost):
             del source.plugins[src_index]
         target.plugins.insert(max(0, min(dst_index, len(target.plugins))), plugin)
         self._changed(saved)
+
+    # ------------------------------------------------ chaîne d'effets à partager
+    def request_chain(self, strip: int) -> str:
+        chain = self._chains[strip]
+        settings = self._plugin_settings()
+        effects = tuple(ChainFx(kind=VST2, name=plugin.name, file=file_name(plugin.path),
+                                enabled=plugin.enabled,
+                                state=settings_to_state(settings.get(id(plugin), "")))
+                        for plugin in chain.plugins)
+        lost = [plugin.name for plugin, fx in zip(chain.plugins, effects)
+                if settings.get(id(plugin)) and not fx.state]
+        notes = (f"Réglages non repris : {', '.join(lost)}.",) if lost else ()
+        request = uuid.uuid4().hex[:8]
+        self._reply_chain(ChainReply(request, strip, effects, notes))
+        return request
+
+    def _vst2_paths(self) -> dict[str, str]:
+        dirs = default_vst2_dirs(self._cfg.get("vst", {}).get("extra_dirs", []))
+        return {file_key(plugin.add_name): plugin.add_name for plugin in scan_vst2(dirs)}
+
+    def check_chain(self, effects: list) -> list:
+        paths = self._vst2_paths()
+        checks = []
+        for fx in effects:
+            path = paths.get(file_key(fx.file)) if fx.kind == VST2 else None
+            if fx.kind != VST2:
+                checks.append(ChainCheck(UNSUPPORTED, f"effet {fx.kind} : Equalizer APO ne charge que "
+                                                      "des plugins VST2"))
+            elif path is None or check_plugin(Path(path)) is not None:
+                checks.append(ChainCheck(MISSING))
+            else:
+                checks.append(ChainCheck(PRESENT, "" if state_to_settings(fx.state)
+                                         else "réglages par défaut"))
+        return checks
+
+    def load_chain(self, strip: int, effects: list, replace: bool = False) -> None:
+        chain, paths = self._chains[strip], self._vst2_paths()
+        saved = self._plugin_settings()
+        added = []
+        for fx in effects:
+            path = paths.get(file_key(fx.file)) if fx.kind == VST2 else None
+            if path is not None:
+                plugin = ApoPlugin(path, fx.enabled)
+                saved[id(plugin)] = state_to_settings(fx.state)
+                added.append(plugin)
+        if added:
+            chain.plugins = added if replace else chain.plugins + added
+            self._changed(saved)
 
     def set_fx_enabled(self, strip: int, fx_index: int, enabled: bool) -> None:
         plugins = self._chains[strip].plugins

@@ -52,6 +52,8 @@ from typing import Any, Callable
 from PySide6.QtCore import QObject
 
 from core import config
+from core.chain_file import (MISSING, PRESENT, UNSUPPORTED, ChainCheck, ChainFx, ChainReply,
+                             file_key)
 from core.effects import HOST_REKA, EffectsHost, parse_spectrum, samples_to_ms
 from core.reaper_ctrl import FxInfo, TrackInfo
 from core.voicemeeter_ctrl import edition, input_channel, strip_map
@@ -406,6 +408,7 @@ class RekaHostController(EffectsHost):
     kind = HOST_REKA
     manages_fx = True
     can_move_fx = True
+    can_share_chain = True
     empty_hint = ""
 
     def __init__(self, cfg: dict, parent: QObject | None = None,
@@ -440,6 +443,7 @@ class RekaHostController(EffectsHost):
         self._tracks: list[TrackInfo] | None = None
         self._status = EngineStatus()
         self._chains_event = threading.Event()
+        self._chain_requests: dict[str, tuple[int, float]] = {}    # demande → (strip, échéance)
         self._dirty_at: float | None = None
         self._crashes: list[float] = []
         self._gave_up = False
@@ -635,6 +639,79 @@ class RekaHostController(EffectsHost):
     def request_installed_fx(self) -> None:
         self.installed_fx_ready.emit(None)
 
+    # ------------------------------------------------ chaîne d'effets à partager
+    def request_chain(self, strip: int) -> str:
+        """Réglages relus dans les plugins si l'hôte tourne ; sinon les derniers enregistrés."""
+        request = secrets.token_hex(4)
+        with self._lock:
+            self._chain_requests[request] = (strip, time.monotonic() + CHAINS_TIMEOUT_S)
+        if not self._connected or not self._send({"cmd": "get_chains"}):
+            with self._lock:
+                self._chain_requests.pop(request, None)
+            self._reply_chain(self._chain_reply(request, strip))
+        return request
+
+    def _chain_reply(self, request: str, strip: int) -> ChainReply:
+        return ChainReply(request, strip, tuple(
+            ChainFx(kind=fx["format"], name=fx.get("name") or _stem(fx["path"]),
+                    vendor=fx.get("vendor", ""), file=Path(fx["path"].replace("\\", "/")).name,
+                    uid=fx.get("uid", ""), enabled=bool(fx.get("enabled", True)),
+                    state=fx.get("state", ""))
+            for fx in self._doc_strip(strip).get("fx", [])))
+
+    def _answer_chain_requests(self, expired_only: bool = False) -> None:
+        """Chaînes reçues de l'hôte (ou trop attendues : les dernières connues suffisent)."""
+        now = time.monotonic()
+        with self._lock:
+            ready = {ident: strip for ident, (strip, deadline) in self._chain_requests.items()
+                     if not expired_only or now >= deadline}
+            for ident in ready:
+                del self._chain_requests[ident]
+        for ident, strip in ready.items():
+            self.chain_ready.emit(self._chain_reply(ident, strip))
+
+    def _plugin_path(self, fx: ChainFx, plugins: list[PluginInfo]) -> str | None:
+        """Chemin, sur ce PC, du plugin d'une chaîne partagée (même format, même fichier)."""
+        key = file_key(fx.file or fx.name)
+        for plugin in plugins:
+            ref = parse_add_name(plugin.add_name)
+            if ref is not None and ref.format == fx.kind and file_key(ref.path) == key:
+                return ref.path
+        return None
+
+    def check_chain(self, effects: list) -> list:
+        plugins = self.installed_plugins(refresh=True)
+        checks = []
+        for fx in effects:
+            if fx.kind not in FORMATS:
+                checks.append(ChainCheck(UNSUPPORTED, f"effet {fx.kind} : le moteur REKA charge les "
+                                                      "plugins VST2 et VST3 seulement"))
+            elif self._plugin_path(fx, plugins) is None:
+                checks.append(ChainCheck(MISSING))
+            else:
+                checks.append(ChainCheck(PRESENT, "" if fx.state else "réglages par défaut"))
+        return checks
+
+    def load_chain(self, strip: int, effects: list, replace: bool = False) -> None:
+        plugins = self.installed_plugins()
+        track = self.strip_tracks[strip]
+        before = len(track.fx) if track is not None else 0
+        wanted = [(fx, self._plugin_path(fx, plugins)) for fx in effects]
+        wanted = [(fx, path) for fx, path in wanted if path is not None]
+        # Anciens effets retirés à la fin, sauf s'il n'y a pas la place pour les deux chaînes
+        first = replace and before + len(wanted) > MAX_FX_PER_STRIP
+        messages = [{"cmd": "add_fx", "strip": strip, "plugin": {
+            "format": fx.kind, "path": path, "uid": fx.uid, "name": fx.name, "vendor": fx.vendor,
+            "enabled": fx.enabled, "state": fx.state}} for fx, path in wanted]
+        removal = [{"cmd": "remove_fx", "strip": strip, "index": 0}] * (before if replace else 0)
+        messages = removal + messages if first else messages + removal
+        if not messages:
+            return
+        for message in messages[:-1]:
+            if not self._send(message):
+                break
+        self._command(messages[-1])
+
     # ------------------------------------------------------------ interne
     def _names(self) -> list[str]:
         names = list(self._cfg.get("ui", {}).get("strip_names", []))
@@ -736,6 +813,7 @@ class RekaHostController(EffectsHost):
             self._read_loop(sock)
         finally:
             self._sock = None
+            self._answer_chain_requests()        # hôte arrêté : dernières chaînes connues
             try:
                 sock.close()
             except OSError:
@@ -819,6 +897,8 @@ class RekaHostController(EffectsHost):
             if self._dirty_at is not None and time.monotonic() >= self._dirty_at:
                 self._dirty_at = None
                 self._send({"cmd": "get_chains"})
+            if self._chain_requests:
+                self._answer_chain_requests(expired_only=True)
             try:
                 line = reader.readline(0.25)
             except EOFError:
@@ -863,6 +943,7 @@ class RekaHostController(EffectsHost):
                 except OSError as exc:
                     log.error("Chaînes d'effets non enregistrées : %s", exc)
             self._chains_event.set()
+            self._answer_chain_requests()
         elif kind == "dirty":
             self._dirty_at = time.monotonic() + DIRTY_DELAY_S
         elif kind == "spectrum":

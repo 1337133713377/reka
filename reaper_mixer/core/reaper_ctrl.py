@@ -20,6 +20,10 @@ dans Effects/REKA de REAPER ; quand l'analyseur est allumé, le pont le place
 en dernier sur la piste de chaque strip (après ses effets) et écrit les bandes
 dans spectrum.txt (~15 fois/s), lu ici.
 
+Chaîne d'effets à partager : le pont écrit les effets d'une strip dans
+chain.txt (request_chain), et charge ceux qu'on lui dépose dans un fichier
+load_*.txt (load_chain) ; voir core/reaper_chain.py pour leur format.
+
 Strips ↔ pistes : la piste d'une strip est la première piste REAPER dont
 l'entrée commence sur le premier canal d'insert Voicemeeter de la strip. Ça
 marche avec n'importe quel projet de l'utilisateur, sans toucher à son câblage.
@@ -34,11 +38,13 @@ import threading
 import time
 import uuid
 from dataclasses import dataclass
+from itertools import groupby
 from pathlib import Path
 
 from PySide6.QtCore import QObject
 
 from core import config
+from core.chain_file import ChainReply
 from core.effects import HOST_REAPER, EffectsHost, parse_spectrum, samples_to_ms
 from core.voicemeeter_ctrl import strip_channels
 
@@ -55,6 +61,7 @@ LEGACY_STARTUP_MARKERS = (("-- >>> REAPER Mixer", "-- <<< REAPER Mixer"),)
 POLL_INTERVAL_S = 0.05
 HEARTBEAT_TIMEOUT_S = 3.0
 FXLIST_TIMEOUT_S = 15.0
+CHAIN_TIMEOUT_S = 8.0        # effets d'une strip demandés à REAPER (chaîne à partager)
 SAVE_TIMEOUT_S = 4.0
 ACTION_PREFERENCES = 40016   # « Options: Preferences… »
 
@@ -238,6 +245,7 @@ class ReaperController(EffectsHost):
     has_projects = True
     has_audio_device = True
     has_spectrum = True                   # effet JSFX « REKA Spectrum » sur chaque piste
+    can_share_chain = True
 
     def __init__(self, cfg: dict, parent: QObject | None = None) -> None:
         super().__init__(cfg, parent)
@@ -267,6 +275,7 @@ class ReaperController(EffectsHost):
         self._project = ""
         self._seen_errors: set[int] = set()
         self._fx_request: tuple[str, float] | None = None
+        self._chain_requests: dict[str, tuple[int, float]] = {}   # demande → (strip, instant)
         self._installed_fx: list[tuple[str, str]] | None = None
         self._error_file_logged = False
         self._io_latency: tuple[int, int] | None = None
@@ -363,8 +372,11 @@ class ReaperController(EffectsHost):
         self._ipc_dir.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(config.resource_path(f"assets/{BRIDGE_FILENAME}"),
                         self._ipc_dir / BRIDGE_FILENAME)
-        for stale in ("commands.txt", "state.txt", "fxlist.txt", "bridge_error.txt", "spectrum.txt"):
+        for stale in ("commands.txt", "state.txt", "fxlist.txt", "bridge_error.txt", "spectrum.txt",
+                      "chain.txt"):
             (self._ipc_dir / stale).unlink(missing_ok=True)
+        for stale in self._ipc_dir.glob("load_*.txt"):      # chaînes jamais lues par REAPER
+            stale.unlink(missing_ok=True)
         resources = self.resource_path(exe)
         install_startup_hook(resources)
         install_analyzer(resources)
@@ -458,6 +470,57 @@ class ReaperController(EffectsHost):
             self._fx_request = (request, time.monotonic())
         self._send("list_fx", request)
 
+    # ------------------------------------------------ chaîne d'effets à partager
+    def request_chain(self, strip: int) -> str:
+        request = uuid.uuid4().hex[:8]
+        if not self._connected:
+            self._reply_chain(ChainReply(request, strip, error="REAPER ne répond pas : la chaîne "
+                                                               "d'effets n'a pas pu être lue."))
+            return request
+        with self._lock:
+            self._chain_requests[request] = (strip, time.monotonic())
+        self._send("export_chain", self._channels[strip], request)
+        return request
+
+    def check_chain(self, effects: list) -> list:
+        from core.reaper_chain import check_effects
+
+        return check_effects(effects, self._installed_fx)
+
+    def load_chain(self, strip: int, effects: list, replace: bool = False) -> None:
+        """Effets d'une chaîne partagée. Ceux qui viennent de REAPER y retournent par
+        leur bloc de projet ; les autres par leur nom, puis leurs réglages. Les effets
+        remplacés ne sont retirés qu'à la fin, si les nouveaux sont bien là."""
+        from core.reaper_chain import build_fxchain, installed_name, vst_chunk
+
+        channel, name = self._channels[strip], self._strip_name(strip)
+        create = int(bool(self._cfg.get("reaper", {}).get("manage_routing", True)))
+        track = self.strip_tracks[strip]
+        before = len(track.fx) if replace and track is not None else 0
+        try:
+            for own_blocks, group in groupby(effects, key=lambda fx: bool(fx.reaper)):
+                group = list(group)
+                if own_blocks:
+                    self._send("load_chain", channel, name, create,
+                               self._drop_file(build_fxchain(group)))
+                    continue
+                for fx in group:
+                    settings = vst_chunk(fx)
+                    self._send("add_fx", channel, name, create,
+                               installed_name(fx, self._installed_fx or []) or fx.name,
+                               int(fx.enabled), self._drop_file(settings) if settings else "")
+        except OSError as exc:
+            self.command_failed.emit(f"Chaîne d'effets non chargée : {exc}")
+            return
+        if before:
+            self._send("drop_fx", channel, before)
+
+    def _drop_file(self, text: str) -> str:
+        """Dépose un fichier pour le pont (qui l'efface après lecture) ; renvoie son nom."""
+        name = f"load_{uuid.uuid4().hex[:12]}.txt"
+        (self._ipc_dir / name).write_text(text, encoding="utf-8", newline="\n")
+        return name
+
     def set_spectrum(self, on: bool) -> None:
         """Analyseur de spectre : effet « REKA Spectrum » en dernier sur chaque piste."""
         on = bool(on)
@@ -508,6 +571,7 @@ class ReaperController(EffectsHost):
                 self._write_commands()
                 self._read_state()
                 self._read_fxlist()
+                self._read_chain()
                 if self._spectrum:
                     self._read_spectrum()
                 self._check_bridge_error()
@@ -625,6 +689,44 @@ class ReaperController(EffectsHost):
         with self._lock:
             self._fx_request = None
         self.installed_fx_ready.emit(result)
+
+    def _read_chain(self) -> None:
+        """Effets d'une strip écrits par le pont après request_chain."""
+        with self._lock:
+            pending = dict(self._chain_requests)
+        if not pending:
+            return
+        try:
+            text = (self._ipc_dir / "chain.txt").read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            text = ""
+        first, _, rest = text.partition("\n")
+        request = first[6:] if first.startswith("CHAIN ") else ""
+        body, end, _ = rest.rpartition(f"\nEND {request}\n")
+        now = time.monotonic()
+        for ident, (strip, started) in pending.items():
+            if ident == request and end:
+                reply = self._chain_reply(ident, strip, body)
+            elif now - started > CHAIN_TIMEOUT_S:
+                reply = ChainReply(ident, strip, error="REAPER n'a pas renvoyé la chaîne d'effets.")
+            else:
+                continue
+            with self._lock:
+                self._chain_requests.pop(ident, None)
+            self.chain_ready.emit(reply)
+
+    @staticmethod
+    def _chain_reply(request: str, strip: int, body: str) -> ChainReply:
+        from core.reaper_chain import split_effects
+
+        if body == "ERROR":
+            return ChainReply(request, strip, error="Aucune piste REAPER pour cette entrée.")
+        try:
+            effects, notes = split_effects(body)
+        except Exception:                       # une chaîne inattendue ne doit pas couper la liaison
+            log.exception("Chaîne d'effets de REAPER illisible")
+            return ChainReply(request, strip, error="Chaîne d'effets de REAPER illisible.")
+        return ChainReply(request, strip, tuple(effects), tuple(notes))
 
     def _check_bridge_error(self) -> None:
         if self._error_file_logged:

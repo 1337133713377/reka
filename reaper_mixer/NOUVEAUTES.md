@@ -2,14 +2,27 @@ Télécharge **REKA.exe** et lance-le. Il faut Voicemeeter (Potato ou Banana) et
 effets, REAPER, FL Studio ou Equalizer APO. REKA se met ensuite à jour toute seule (pill
 « Mise à jour » du Master). Pour voir la console sans rien installer : `REKA.exe --demo`.
 
-## Prochaine version
+## 1.1.0
 
-- **Discord, profil plus complet** : la Rich Presence montre le **nombre de VST** (« 6 VST », ou
-  « 4/6 VST actifs » si certains sont en bypass) et, si tu le demandes, la **musique en cours**
-  (« ♪ Titre — Artiste ») avec la **pochette de l'album** et le logo de REKA en petit rond. Les
-  moteurs utilisés s'affichent au survol du logo. Tout se choisit dans ⚙ → Discord, avec un aperçu
-  en direct ; la musique est désactivée au départ. La pochette est cherchée sur Deezer, avec le
-  titre et l'artiste.
+- **Chaînes d'effets à partager** : le bouton **⋯** à côté du badge FX enregistre les effets
+  d'une seule entrée, réglages compris, dans un petit fichier `.rekafx` (« Voix radio », par
+  exemple). Envoie-le à un ami : il le charge sur l'entrée de son choix, à la suite de ses
+  effets ou à leur place. Les plugins qu'il n'a pas sont listés **avant** le chargement, et le
+  reste se charge quand même. Avec REAPER, le moteur REKA (intégré) et Equalizer APO, sur la
+  console comme sur l'écran Pulse.
+- **Thème qui suit la musique** : ⚙ → Apparence → **Suivre la musique**. REKA prend les
+  couleurs de la pochette en cours, toujours assez claires ou foncées pour rester lisibles.
+  Ton thème n'est pas modifié : il revient quand la musique s'arrête.
+- **Profil Discord vivant** : ton profil montre maintenant le **nombre de VST actifs**. Dans
+  ⚙ → Discord → **Montrer**, tu peux préférer la **musique en cours** (titre, artiste et
+  **pochette de l'album**, avec le logo de REKA en petit rond) ou garder un texte fixe. La
+  pochette est cherchée sur Deezer, avec le titre et l'artiste. La musique n'est jamais affichée
+  sans que tu l'aies choisi, et si tu avais écrit ton propre texte, il reste.
+- **Mode léger en jeu** : quand un jeu en plein écran (ou en fenêtre sans bordure) est au
+  premier plan, REKA coupe ses animations et redessine moins souvent ses niveaux. Le son, les
+  effets et le Muet ne changent pas. Se désactive dans ⚙ → Interface → **En jeu**.
+- **Conversion d'un projet REAPER** : la reprise des réglages des plugins VST3 d'un `.rpp` est
+  corrigée. Si un effet VST3 converti avait perdu ses réglages, reconvertis le projet.
 - **Renommer les envois** : double-clic sur Monitor, Mic Out, Discord ou Obs, sous son knob, pour
   lui donner le nom que tu veux. Il change sur toutes les strips, sur l'écran Pulse et dans les
   réglages, et part dans l'export `.reka`.

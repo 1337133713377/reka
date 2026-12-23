@@ -11,8 +11,6 @@ from core import discord_rpc
 from core.discord_rpc import (BOTH, FROM_DISCORD, HEADER, OP_CLOSE, OP_FRAME, OP_HANDSHAKE, OP_PING,
                               OP_PONG, TO_DISCORD, DemoDiscord, DiscordClient, DiscordError,
                               DiscordSettings, MuteLink, Presence, RpcSession)
-from core.media import MediaInfo
-from core.reaper_ctrl import FxInfo, TrackInfo
 
 
 def frame(opcode: int, payload: dict) -> bytes:
@@ -193,58 +191,6 @@ def test_presence_lines_from_config(cfg):
     assert discord_rpc.presence_from_config(cfg).details == "Console de mixage audio"
 
 
-def test_vst_label():
-    def track(*fx, on=True):
-        return TrackInfo("Piste", on, tuple(FxInfo(name, enabled, False) for name, enabled in fx))
-
-    assert discord_rpc.vst_label([]) == discord_rpc.vst_label([None, track()]) == ""
-    eq, comp = ("VST3: Pro-Q 4 (FabFilter)", True), ("VST: ReaComp (Cockos)", True)
-    assert discord_rpc.vst_label([track(eq, comp), None, track(eq)]) == "3 VST"
-    assert discord_rpc.vst_label([track(eq, ("Mon égaliseur", False))]) == "1/2 VST actifs"
-    assert discord_rpc.vst_label([track(eq), track(comp, on=False)]) == "1/2 VST actifs"   # chaîne en bypass
-    assert discord_rpc.vst_label([track(("JS: Volume Adjustment", True), ("CLAP: Surge XT", True))]) == ""
-
-
-def test_presence_shows_vst_and_music(cfg):
-    def lines(media=None, vst="6 VST"):
-        presence = discord_rpc.presence_from_config(cfg, "Voicemeeter Potato · REAPER", 0, vst, media)
-        return presence.details, presence.state
-
-    song = MediaInfo("Néons de minuit", "Les Ondes", app="Spotify", playing=True, cover=b"png")
-    assert lines(song) == ("6 VST", "talking")            # musique : seulement si on la demande
-    cfg["discord"]["show_music"] = True
-    assert lines(song) == ("6 VST", "♪ Néons de minuit — Les Ondes")
-    assert lines(MediaInfo("?", playing=True)) == ("6 VST", "♪ ?")
-    assert lines(MediaInfo("Néons de minuit", playing=False)) == lines(None) == ("6 VST", "talking")   # en pause
-    assert lines(vst="") == ("Vst", "talking")            # moteur d'effets fermé, ou aucun VST
-
-    cfg["discord"].update(details="En live", state="")
-    assert lines() == ("En live · 6 VST", "Voicemeeter Potato · REAPER")
-    cfg["discord"]["details"] = "x" * 128                 # le nombre reste lisible
-    assert len(lines()[0]) == 128 and lines()[0].endswith("x · 6 VST")
-    cfg["discord"].update(details="", show_vst=False)
-    assert lines(song) == ("Console de mixage audio", "♪ Néons de minuit — Les Ondes")
-    cfg["discord"]["rich_presence"] = False
-    assert not discord_rpc.shares_music(cfg)
-
-    # Pochette de l'album en grand, logo de REKA en petit rond ; sans musique, le logo seul
-    cfg["discord"]["rich_presence"] = True
-    album = MediaInfo("Néons de minuit", "Les Ondes", "Nuit blanche", playing=True)
-    url = "https://images.example/nuit.jpg"
-    presence = discord_rpc.presence_from_config(cfg, "Voicemeeter", 0, "", album, url)
-    assert presence.activity()["assets"] == {
-        "large_image": url, "large_text": "Nuit blanche", "small_image": "reka",
-        "small_text": f"REKA {discord_rpc.config.APP_VERSION} · Voicemeeter"}
-    assert "large_text" not in Presence(cover=url).activity()["assets"]
-    presence = discord_rpc.presence_from_config(cfg, "Voicemeeter", 0, "", None, url)
-    assert presence.activity()["assets"]["large_image"] == "reka"
-    assert "small_image" not in presence.activity()["assets"]
-
-    # Les moteurs se lisent au survol du logo
-    activity = Presence(engines="Voicemeeter Potato · REAPER").activity()
-    assert activity["assets"]["large_text"].endswith(" · Voicemeeter Potato · REAPER")
-
-
 def test_settings_from_config(cfg, monkeypatch):
     settings = DiscordSettings.from_config(cfg)
     assert settings.presence and not settings.mute_sync and settings.enabled
@@ -343,48 +289,6 @@ def test_client_rich_presence_on_and_off(qapp, fast):
     finally:
         client.stop()
     assert discord.closed and seen.mutes == []        # connexion fermée : Discord retire l'activité
-
-
-def test_client_respects_discord_rate_limit(qapp, fast, monkeypatch):
-    monkeypatch.setattr(discord_rpc, "ACTIVITY_WINDOW_S", 2.0)
-    discord = FakeDiscord()
-    client, _, _ = make_client(discord, DiscordSettings("123"))
-
-    def states():
-        return [args.get("activity", {}).get("state") for args in discord.sent("SET_ACTIVITY")]
-
-    client.set_presence(Presence(state="morceau 0"))
-    client.start()
-    try:
-        for n in range(1, 9):                         # morceaux passés à toute vitesse
-            assert wait_for(qapp, lambda: len(states()) >= min(n, 5))
-            client.set_presence(Presence(state=f"morceau {n}"))
-        pump(qapp, 0.1)
-        assert states() == [f"morceau {n}" for n in range(5)]
-        assert wait_for(qapp, lambda: len(states()) == 6)
-        assert states()[-1] == "morceau 8"            # le dernier, pas ceux d'entre-temps
-        for n in range(4):
-            client.set_presence(Presence(state=f"suite {n}"))
-            pump(qapp, 0.05)
-        client.configure(DiscordSettings("123", presence=False, mute_sync=False))
-        assert wait_for(qapp, lambda: discord.closed)    # coupée : tout de suite
-    finally:
-        client.stop()
-
-
-def test_client_clears_presence_without_waiting(qapp, fast):
-    discord = FakeDiscord()
-    client, _, _ = make_client(discord, DiscordSettings("123"))
-    client.start()
-    try:
-        for n in range(5):
-            client.set_presence(Presence(state=f"morceau {n}"))
-            assert wait_for(qapp, lambda: len(discord.sent("SET_ACTIVITY")) == n + 1)
-        client.set_presence(None)                     # limite atteinte : retirée quand même
-        assert wait_for(qapp, lambda: len(discord.sent("SET_ACTIVITY")) == 6, timeout=1.0)
-        assert "activity" not in discord.sent("SET_ACTIVITY")[-1]
-    finally:
-        client.stop()
 
 
 def test_client_presence_disabled_keeps_mute_sync(qapp, fast):
@@ -578,9 +482,8 @@ def console(qapp, cfg):
 def test_console_mute_follows_discord(qapp, console):
     window, vm, discord = console
     assert discord.status.voice and discord.sent == []        # déjà pareil : rien à envoyer
-    # Démo : les effets de la première strip sont en bypass
-    assert (discord.presence.details, discord.presence.state) == ("0/6 VST actifs", "talking")
-    assert discord.presence.start > 0 and discord.presence.engines == "Voicemeeter Potato · REAPER"
+    assert (discord.presence.details, discord.presence.state) == ("Vst", "talking")
+    assert discord.presence.start > 0
 
     window.strips[1].mute.click()                 # Muet dans REKA → micro barré dans Discord
     pump(qapp, 0.05)
@@ -621,39 +524,6 @@ def test_console_discord_settings_apply_live(qapp, console):
     assert discord.sent == [True] and not discord.status.voice
 
 
-def test_console_presence_follows_music_and_vst(qapp, console, monkeypatch):
-    window, _, discord = console
-    window._presence_timer.setInterval(20)
-    window._cfg["ui"]["show_media"] = False       # lecteur du Master caché : la musique est suivie quand même
-    window._cfg["discord"]["show_music"] = True
-    stopped = []
-    monkeypatch.setattr(window._media, "stop", lambda: stopped.append(1))
-    window.apply_discord()
-    assert discord.presence.state == "♪ Néons de minuit — Les Ondes"
-    assert not stopped and window.master.media.isHidden()
-
-    window._media.next()
-    pump(qapp, 0.1)
-    assert discord.presence.state == "♪ Ligne de basse — Studio 206"
-    window._media.play_pause()                    # en pause : la ligne 2 choisie revient
-    pump(qapp, 0.1)
-    assert discord.presence.state == "talking"
-
-    window._reaper.set_chain_enabled(0, True)
-    pump(qapp, 0.1)
-    assert discord.presence.details == "6 VST"
-    window._reaper.set_fx_enabled(0, 0, False)
-    pump(qapp, 0.1)
-    assert discord.presence.details == "5/6 VST actifs"
-    window._on_reaper_connection(False)           # REAPER fermé : plus de nombre
-    pump(qapp, 0.1)
-    assert discord.presence.details == "Vst"
-
-    window._cfg["discord"]["show_music"] = False  # ni lecteur, ni profil : la musique n'est plus lue
-    window.apply_discord()
-    assert stopped
-
-
 def test_console_saves_tokens(qapp, console, monkeypatch):
     window, _, discord = console
     discord.tokensChanged.emit({"access_token": "a", "refresh_token": "r", "token_expires": 9})
@@ -667,7 +537,6 @@ def test_settings_discord_tab(qapp, console):
     from ui.settings_dialog import SettingsDialog
 
     window, vm, discord = console
-    window._reaper.set_chain_enabled(0, True)
     dialog = SettingsDialog(window._cfg, None, window._reaper, vm, window, persist=False,
                             discord=discord)
     dialog.discordChanged.connect(window.apply_discord)
@@ -683,28 +552,14 @@ def test_settings_discord_tab(qapp, console):
     assert (dialog.discord_details.text(), dialog.discord_state.text()) == ("Vst", "talking")
     dialog.discord_details.setText("  En live  ")
     dialog.discord_details.editingFinished.emit()
-    assert window._cfg["discord"]["details"] == "En live"
-    assert discord.presence.details == "En live · 6 VST"
+    assert window._cfg["discord"]["details"] == "En live" and discord.presence.details == "En live"
     dialog.discord_state.setText("")              # vide : les moteurs de la session
     dialog.discord_state.editingFinished.emit()
     assert discord.presence.state == "Voicemeeter Potato · REAPER"
-
-    # VST et musique au choix, avec un aperçu en direct
-    assert dialog.discord_vst.isChecked() and not dialog.discord_music.isChecked()
-    dialog.discord_music.setChecked(True)
-    assert dialog.discord_preview.text() == \
-        "Aperçu : Joue à REKA\nEn live · 6 VST\n♪ Néons de minuit — Les Ondes"
-    window._presence_timer.setInterval(20)
-    window._media.next()
-    pump(qapp, 0.1)
-    assert dialog.discord_preview.text().endswith("♪ Ligne de basse — Studio 206")
-    dialog.discord_vst.setChecked(False)
-    assert "\nEn live\n" in dialog.discord_preview.text()
     changes.clear()
 
     dialog.discord_presence.setChecked(False)     # Rich Presence désactivable
     assert window._cfg["discord"]["rich_presence"] is False and len(changes) == 1
-    assert dialog.discord_preview.isHidden()
     dialog.discord_direction.setCurrentIndex(dialog.discord_direction.findData(TO_DISCORD))
     assert window._cfg["discord"]["mute_direction"] == TO_DISCORD
     assert window._mute_link.direction == TO_DISCORD

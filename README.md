@@ -92,7 +92,7 @@ Dracula, Cyberpunk, Nord, thèmes clairs… quinze styles d'interface (console a
 
 ### 🎮 « Joue à REKA »
 
-Ton profil Discord montre que tu mixes avec REKA, ton **nombre de VST** et, si tu veux, **ta musique**. **Désactivable** en un clic.
+Ton profil Discord montre que tu mixes avec REKA : **nombre de VST actifs**, musique en cours ou ton propre texte. **Désactivable** en un clic.
 
 </td>
 <td valign="top">
@@ -106,7 +106,7 @@ Coupe ton micro dans REKA : le **micro barré s'affiche dans Discord**, et l'inv
 
 ### 💾 Toute ta config dans un fichier
 
-**Exporte et importe** thème, canaux, routing et chaînes d'effets : un seul fichier `.reka`.
+**Exporte et importe** thème, canaux, routing et chaînes d'effets : un seul fichier `.reka`. Ou **les effets d'une seule entrée**, à envoyer à un ami.
 
 </td>
 </tr>
@@ -150,6 +150,7 @@ Coupe ton micro dans REKA : le **micro barré s'affiche dans Discord**, et l'inv
 - **Glisser** : change son ordre, ou envoie-le sur une autre strip **avec ses réglages**. <kbd>Ctrl</kbd> = copier.
 - **Clic droit** : bypass, mesure de sa charge CPU, suppression.
 - **Badge FX** : coupe toute la chaîne d'un coup.
+- **⋯** : enregistre la chaîne de cette entrée dans un fichier `.rekafx`, ou charge celle d'un ami. Les plugins qui te manquent sont signalés avant.
 - **+2.5 ms** : le délai que les plugins ajoutent à ta voix. Un point ambre signale un plugin lent.
 
 </td>
@@ -233,6 +234,7 @@ Et juste en dessous, le **tampon audio** : plus il est petit, plus ta voix arriv
 | **Effet** | clic = interface · glisser = déplacer · <kbd>Ctrl</kbd> + glisser = copier · clic droit = options |
 | **Emplacement « + »** | ajouter un effet |
 | **Badge FX** | bypass de toute la chaîne |
+| **⋯** (à côté du badge FX) | enregistrer la chaîne d'effets dans un fichier à partager · en charger une |
 | **Nom de la strip** | double-clic = renommer |
 | **Knob Casque** | volume du casque · double-clic = 0 dB |
 | **Pastilles EQ / 3D** (sous le knob Casque) | allumer ou éteindre l'égalisation du casque / le surround virtuel |
@@ -339,6 +341,7 @@ Tu changes d'écran quand tu veux, dans les réglages : **⚙ → Interface → 
 - **Densité** : compacte, normale ou aérée.
 - **Strips** : verticales (console) ou horizontales (rack, une ligne par canal, fader et VU couchés).
 - **Animations** : activées, réduites (sans pulsation ni fondu) ou désactivées.
+- **En jeu** : quand un jeu en plein écran ou sans bordure est au premier plan, REKA coupe ses animations et redessine moins souvent les niveaux. Le son n'est pas touché.
 - **Garder mes couleurs** : la forme du style, avec ton thème et tes couleurs par-dessus (mode mixte).
 
 Choisir un style applique sa disposition conseillée (Cantabile passe en lignes, Minimal en aéré), que tu peux changer ensuite.
@@ -389,6 +392,7 @@ Un clic dans ⚙ → **Apparence** et toute la console change : couleurs, faders
 <img src="docs/reglages-themes.png" alt="Réglages, onglet Apparence : les thèmes prédéfinis" width="420" align="right">
 
 - **Couleur d'accent** : dix teintes, ou n'importe quelle couleur.
+- **Suivre la musique** : REKA prend les couleurs de la pochette en cours. Ton thème revient quand la musique s'arrête.
 - **Couleur de chaque élément** : chaque knob, fader, VU-mètre, bouton… pour toute la console, pour un seul canal ou pour le Master.
 - **Image d'arrière-plan**, avec assombrissement et transparence des panneaux.
 - **Style des faders** : console, rond, fin, vintage.
@@ -407,7 +411,8 @@ Un clic dans ⚙ → **Apparence** et toute la console change : couleurs, faders
 
 | | Où | Ce que ça fait |
 |---|---|---|
-| **Rich Presence** | ⚙ → Discord | « Joue à REKA » sur ton profil, avec ton nombre de VST, la musique en cours et la pochette de l'album si tu le demandes, et un bouton pour la télécharger. Une case pour le couper. |
+| **Rich Presence** | ⚙ → Discord | « Joue à REKA » sur ton profil, avec un bouton pour la télécharger. Au choix : le nombre de VST actifs, la musique en cours avec la pochette de l'album, ou un texte fixe. Une case pour le couper. |
+| **Chaîne d'effets** | bouton **⋯** de chaque entrée | Les effets d'une seule entrée et leurs réglages dans un fichier `.rekafx`, à envoyer à un ami. Il doit avoir les mêmes plugins : REKA liste ceux qui manquent avant de charger. |
 | **Micro synchronisé** | ⚙ → Discord | Le Muet d'un canal et le micro de Discord se suivent, dans le sens que tu choisis. |
 | **Export / import** | ⚙ → Général | Toute ta config dans un fichier `.reka` : pour changer de PC, réinstaller Windows ou partager tes réglages. Avec le moteur intégré, tes chaînes d'effets et les réglages de chaque plugin voyagent aussi. **Convertir un projet REAPER…** transforme un `.rpp` en `.reka` pour le moteur intégré (effets VST2 / VST3 et leurs réglages). |
 
@@ -518,7 +523,7 @@ Chaque push construit et teste `REKA.exe` sur GitHub ; pousser un tag `v…` pub
 
 REKA est **gratuit à utiliser**, même pour un stream monétisé, mais il **n'est pas open source** : © 2026 Regrettable et Zerka, tous droits réservés.
 
-- ✅ Télécharger `REKA.exe` depuis les [releases officielles](https://github.com/1337133713377/reka/releases), lire le code, proposer une pull request, partager tes `.reka`.
+- ✅ Télécharger `REKA.exe` depuis les [releases officielles](https://github.com/1337133713377/reka/releases), lire le code, proposer une pull request, partager tes `.reka` et tes `.rekafx`.
 - ❌ Reprendre le code, l'interface, les thèmes ou le nom dans un autre logiciel, ou redistribuer REKA (modifié ou non) ailleurs.
 
 Le texte complet est dans [LICENSE](LICENSE). Pour une autorisation, ouvre une [issue](https://github.com/1337133713377/reka/issues).

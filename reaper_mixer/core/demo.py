@@ -16,9 +16,11 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
+from core.chain_file import ChainReply
 from core.effects import (HOST_REAPER, SPECTRUM_BANDS, SPECTRUM_FLOOR_DB, EffectsHost,
                           samples_to_ms)
 from core.engine_load import EngineLoad
+from core.reaper_chain import check_effects, display_name, split_effects
 from core.reaper_ctrl import AudioDevice, FxInfo, TrackInfo, track_latency_samples
 from core.voicemeeter_ctrl import (DEFAULT_ROUTING, SILENCE_DB, AudioEndpoint, DeviceReport,
                                    MixerLevels, MixerParams, StripParams, clamp_gain, clamp_pad, edition,
@@ -290,6 +292,7 @@ class DemoReaper(EffectsHost):
     has_projects = True
     has_audio_device = True
     has_spectrum = True                   # démo : spectres simulés
+    can_share_chain = True
     # Attributs simples (et non les propriétés de EffectsHost) : modifiables en démo
     device = None
     is_connected = True
@@ -402,6 +405,23 @@ class DemoReaper(EffectsHost):
         fx = list(self._tracks[strip].fx)
         fx[fx_index] = replace(fx[fx_index], open=not fx[fx_index].open)
         self._set(strip, fx=tuple(fx))
+
+    # Chaîne à partager : mêmes blocs que REAPER, sans réglages
+    def request_chain(self, strip: int) -> str:
+        lines = ["<FXCHAIN"]
+        for fx in self._tracks[strip].fx:
+            lines += [f"BYPASS {0 if fx.enabled else 1} 0 0", f'<VST "{fx.name}" "" 0 "" 0 ""', ">"]
+        effects, notes = split_effects("\n".join([*lines, ">"]))
+        self._reply_chain(ChainReply(f"demo{strip}", strip, tuple(effects), tuple(notes)))
+        return f"demo{strip}"
+
+    def check_chain(self, effects: list) -> list:
+        return check_effects(effects, self.installed_fx)
+
+    def load_chain(self, strip: int, effects: list, replace: bool = False) -> None:
+        added = tuple(FxInfo(display_name(fx.reaper) or fx.name, fx.enabled, False,
+                             _demo_latency(fx.name)) for fx in effects)
+        self._set(strip, fx=added if replace else self._tracks[strip].fx + added)
 
     def save_project(self) -> None:
         pass

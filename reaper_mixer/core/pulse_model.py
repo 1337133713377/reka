@@ -541,8 +541,10 @@ GAIN_PRESETS = ((0.0, "Gain → 0 dB"), (-6.0, "Gain → −6 dB"), (GAIN_MIN_DB
 
 
 def strip_menu(name: str, mute: bool, solo: bool, routes: Sequence[tuple[str, bool]], *,
-               pan: bool = False, rename: bool = True, routing: bool = True) -> list[MenuItem]:
-    """Menu d'une entrée : muet, solo, gain, panoramique, routage vers chaque sortie."""
+               pan: bool = False, rename: bool = True, routing: bool = True,
+               chain: tuple[bool, bool] | None = None) -> list[MenuItem]:
+    """Menu d'une entrée : muet, solo, gain, panoramique, routage vers chaque sortie, chaîne
+    d'effets à partager (`chain` : enregistrable, chargeable ; None : pas avec ce moteur)."""
     items: list[MenuItem | None] = [
         header(name),
         item("Muet", "mute", checked=mute),
@@ -556,6 +558,10 @@ def strip_menu(name: str, mute: bool, solo: bool, routes: Sequence[tuple[str, bo
         items += [SEP, header("Envoyer vers")]
         items += [item(f"→ {label}", f"route:{j}", checked=on) for j, (label, on) in enumerate(routes)]
         items.append(item("Couper tous les câbles", "cut_all", enabled=any(on for _, on in routes)))
+    if chain is not None:
+        items += [SEP, header("Chaîne d'effets"),
+                  item("Enregistrer dans un fichier…", "save_chain", enabled=chain[0]),
+                  item("Charger un fichier…", "load_chain", enabled=chain[1])]
     if rename:
         items += [SEP, item("Renommer…", "rename")]
     return clean_menu(items)

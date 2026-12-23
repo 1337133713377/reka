@@ -831,6 +831,7 @@ def run_selftest(app: QApplication, cfg: dict, window: MainWindow, vm, reaper, p
         problems.append("jauges CPU / GPU absentes du Master")
     problems.extend(_selftest_app_volume(report))
     problems.extend(_selftest_media(report, window))
+    problems.extend(_selftest_game_mode(report))
 
     # Mises à jour : infos du build embarquées, fenêtre de mise à jour, accès en ligne
     problems.extend(_selftest_updates(report, window, pump, capture, image))
@@ -938,6 +939,24 @@ def _selftest_media(report: list[str], window: MainWindow) -> list[str]:
     except Exception as exc:          # pas de session utilisateur sur la machine de build
         report.append(f"INFO musique en cours : {type(exc).__name__}: {exc}")
     return problems
+
+
+def _selftest_game_mode(report: list[str]) -> list[str]:
+    """Sous Windows (exe compris) : la fenêtre au premier plan se lit (mode léger en jeu)."""
+    if sys.platform != "win32":
+        return []
+    from core.game_mode import is_game, read_foreground
+    try:
+        front = read_foreground()
+    except ImportError as exc:        # module absent de l'exe : vrai problème de build
+        return [f"mode léger en jeu : {exc}"]
+    except Exception as exc:          # pas de bureau sur la machine de build
+        report.append(f"INFO mode léger en jeu : {type(exc).__name__}: {exc}")
+        return []
+    seen = "aucune fenêtre au premier plan" if front is None else \
+        f"fenêtre au premier plan lue ({'jeu' if is_game(front) else 'pas un jeu'})"
+    report.append(f"OK  mode léger en jeu : {seen}")
+    return []
 
 
 def _selftest_updates(report: list[str], window: MainWindow, pump, capture, image: Path) -> list[str]:
