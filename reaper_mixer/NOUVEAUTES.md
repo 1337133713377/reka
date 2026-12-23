@@ -14,9 +14,10 @@ effets, REAPER, FL Studio ou Equalizer APO. REKA se met ensuite à jour toute se
   couleurs de la pochette en cours, toujours assez claires ou foncées pour rester lisibles.
   Ton thème n'est pas modifié : il revient quand la musique s'arrête.
 - **Profil Discord vivant** : ton profil montre maintenant le **nombre de VST actifs**. Dans
-  ⚙ → Discord → **Montrer**, tu peux préférer la **musique en cours** (titre et artiste) ou
-  garder un texte fixe. La musique n'est jamais affichée sans que tu l'aies choisi, et si tu
-  avais écrit ton propre texte, il reste.
+  ⚙ → Discord → **Montrer**, tu peux préférer la **musique en cours** (titre, artiste et
+  **pochette de l'album**, avec le logo de REKA en petit rond) ou garder un texte fixe. La
+  pochette est cherchée sur Deezer, avec le titre et l'artiste. La musique n'est jamais affichée
+  sans que tu l'aies choisi, et si tu avais écrit ton propre texte, il reste.
 - **Mode léger en jeu** : quand un jeu en plein écran (ou en fenêtre sans bordure) est au
   premier plan, REKA coupe ses animations et redessine moins souvent ses niveaux. Le son, les
   effets et le Muet ne changent pas. Se désactive dans ⚙ → Interface → **En jeu**.

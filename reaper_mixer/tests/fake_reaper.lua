@@ -203,9 +203,12 @@ local function summary()
     for _, fx in ipairs(tr.fx) do chain[#chain + 1] = fx.name:gsub("%s", "_") end
     parts[#parts + 1] = string.format("fx%d=%s", i, table.concat(chain, ","))
   end
-  local out = io.open(os.getenv("REKA_IPC") .. "/fake_summary.txt", "w")
+  -- Fichier à part, puis renommé : le test ne le lit jamais à moitié écrit
+  local path = os.getenv("REKA_IPC") .. "/fake_summary.txt"
+  local out = io.open(path .. ".tmp", "w")
   out:write(table.concat(parts, " ") .. "\n")
   out:close()
+  os.rename(path .. ".tmp", path)
 end
 
 while true do

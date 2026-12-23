@@ -411,7 +411,7 @@ Un clic dans ⚙ → **Apparence** et toute la console change : couleurs, faders
 
 | | Où | Ce que ça fait |
 |---|---|---|
-| **Rich Presence** | ⚙ → Discord | « Joue à REKA » sur ton profil, avec un bouton pour la télécharger. Au choix : le nombre de VST actifs, la musique en cours ou un texte fixe. Une case pour le couper. |
+| **Rich Presence** | ⚙ → Discord | « Joue à REKA » sur ton profil, avec un bouton pour la télécharger. Au choix : le nombre de VST actifs, la musique en cours avec la pochette de l'album, ou un texte fixe. Une case pour le couper. |
 | **Chaîne d'effets** | bouton **⋯** de chaque entrée | Les effets d'une seule entrée et leurs réglages dans un fichier `.rekafx`, à envoyer à un ami. Il doit avoir les mêmes plugins : REKA liste ceux qui manquent avant de charger. |
 | **Micro synchronisé** | ⚙ → Discord | Le Muet d'un canal et le micro de Discord se suivent, dans le sens que tu choisis. |
 | **Export / import** | ⚙ → Général | Toute ta config dans un fichier `.reka` : pour changer de PC, réinstaller Windows ou partager tes réglages. Avec le moteur intégré, tes chaînes d'effets et les réglages de chaque plugin voyagent aussi. **Convertir un projet REAPER…** transforme un `.rpp` en `.reka` pour le moteur intégré (effets VST2 / VST3 et leurs réglages). |

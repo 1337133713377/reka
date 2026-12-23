@@ -51,6 +51,7 @@ from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox, QSplashScr
 
 from core import config
 from core.app_volume import create_backend
+from core.cover_art import CoverFinder
 from core.discord_rpc import create_discord_backend
 from core.media import create_media_backend
 from core.process_manager import (AppNotInstalledError, OtherEditionRunningError, ProcessManager,
@@ -405,6 +406,7 @@ class MixerApp:
                                       media=create_media_backend(self._cfg),
                                       load=create_monitor(self._processes, self._host),
                                       discord=create_discord_backend(self._cfg),
+                                      covers=CoverFinder(),
                                       listen=self._listen)
             self._listen.start()      # avant le moteur REKA : ses réglages partent au démarrage
             if self._host.kind != HOST_REAPER:

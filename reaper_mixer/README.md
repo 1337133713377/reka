@@ -139,7 +139,11 @@ passe par un serveur de REKA.
   - **La musique en cours** : le titre et l'artiste du morceau qui joue sur le PC, quelle que
     soit l'application (navigateur compris). En pause, le nombre de VST actifs revient. À
     choisir soi-même : la musique n'est jamais envoyée sans ça, et ce choix ne part pas dans
-    un `.reka`.
+    un `.reka`. L'image devient la **pochette de l'album**, avec le logo de REKA en petit rond en
+    bas à droite (au survol : le nombre de VST actifs). Discord veut une adresse web, pas l'image
+    de Windows : REKA cherche donc le titre et l'artiste dans le catalogue public de **Deezer**
+    (sans compte, et seulement quand un morceau est montré et Discord ouvert). Morceau inconnu : le
+    logo de REKA reste.
   - **Un texte fixe** : *Ligne 1* et *Ligne 2* (« Vst » et « talking » au départ ; une ligne 2
     vide montre les moteurs utilisés, « Voicemeeter Potato · REAPER »). C'est le choix gardé
     si tu avais déjà écrit ton propre texte.

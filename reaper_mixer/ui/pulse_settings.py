@@ -303,8 +303,8 @@ class SettingsPage(pages.Page):
         self.live_choice.setMinimumWidth(260)
         self.live_choice.activated.connect(lambda _row: self._on_presence("live", self.live_choice.currentData()))
         self._row(section, card, box, "Ce que montre le profil",
-                  "La musique : titre et artiste du morceau qui joue sur ce PC. Le texte fixe s'écrit dans "
-                  "les réglages complets, onglet Discord.", self.live_choice,
+                  "La musique : titre, artiste et pochette du morceau qui joue sur ce PC (pochette cherchée "
+                  "sur Deezer). Le texte fixe s'écrit dans les réglages complets, onglet Discord.", self.live_choice,
                   "discord profil musique vst texte vivant")
 
         card, box = self._card(section, "Mises à jour")

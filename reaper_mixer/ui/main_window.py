@@ -38,8 +38,9 @@ from shiboken6 import isValid
 
 from core import backup, config, listening
 from core.app_volume import AppVolumeBackend, NullAppVolumes
+from core.cover_art import CoverFinder
 from core.discord_rpc import (TOKEN_KEYS, DiscordBackend, DiscordSettings, DiscordStatus, MuteLink,
-                              Presence, mute_direction, presence_from_config, shows_music)
+                              Presence, mute_direction, presence_from_config, shown_song, shows_music)
 from core.effects import HOST_APO, HOST_NONE, HOST_REAPER, HOST_REKA
 from core.engine_load import EngineLoadMonitor
 from core.game_mode import GameWatcher
@@ -233,7 +234,8 @@ class MainWindow(QMainWindow):
                  apps: AppVolumeBackend | None = None, updater: UpdateChecker | None = None,
                  media: MediaBackend | None = None, load: EngineLoadMonitor | None = None,
                  discord: DiscordBackend | None = None, listen=None,
-                 games: GameWatcher | None = None, parent: QWidget | None = None) -> None:
+                 games: GameWatcher | None = None, covers: CoverFinder | None = None,
+                 parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._cfg = cfg
         self._listen = listen            # écoute au casque (core/listening.ListenController)
@@ -241,6 +243,9 @@ class MainWindow(QMainWindow):
         self._mute_link = MuteLink(mute_direction(cfg))
         self._discord_mute: bool | None = None          # micro de Discord, s'il est synchronisé
         self._started_at = int(time.time())
+        self._covers = covers            # pochettes du profil Discord (None : logo de REKA seul)
+        if covers is not None:
+            covers.found.connect(self._show_presence)
         self._keep_state = False         # config importée : l'état de la console n'y est plus écrit
         self._load = load                # charge CPU / GPU du moteur d'effets (None : pas mesurée)
         self._fx_costs: dict[str, float] = {}   # charge mesurée par plugin (% d'un cœur)
@@ -367,7 +372,7 @@ class MainWindow(QMainWindow):
         self._discord.muteChanged.connect(self._on_discord_mute)
         self._discord.statusChanged.connect(self._on_discord_status)
         self._discord.tokensChanged.connect(self._on_discord_tokens)
-        self._discord.set_presence(self._presence())
+        self._show_presence()
         self._discord.start()
 
         # Volume par application : nombre d'applications sur chaque bouton « Apps »
@@ -643,16 +648,16 @@ class MainWindow(QMainWindow):
         self.master.media.setVisible(show)
 
     # --------------------------------------------------------------- Discord
-    def _presence(self) -> Presence:
+    def _presence(self, cover: str = "") -> Presence:
         """Ce que le profil Discord affiche, depuis le lancement : le nombre de VST actifs,
-        la musique en cours ou les deux lignes des réglages (une ligne 2 vide montre les
-        moteurs de la session)."""
+        la musique en cours (et sa pochette, `cover`) ou les deux lignes des réglages (une
+        ligne 2 vide montre les moteurs de la session)."""
         label = getattr(getattr(self._vm, "edition", None), "label", "Voicemeeter").split(" (")[0]
         if self._reaper.kind != HOST_NONE:
             label += f" · {self._reaper.label}"
         return presence_from_config(self._cfg, label, self._started_at,
                                     music=self._media.current if shows_music(self._cfg) else None,
-                                    effects=self.active_effects())
+                                    effects=self.active_effects(), cover=cover)
 
     def active_effects(self) -> int:
         """Plugins qui traitent le son : ni en bypass, ni sur une chaîne coupée. Les petits
@@ -661,7 +666,14 @@ class MainWindow(QMainWindow):
                    for track in self._tracks if track is not None and track.fx_enabled for fx in track.fx)
 
     def _show_presence(self) -> None:
-        self._discord.set_presence(self._presence())
+        # Pochette cherchée en ligne seulement si elle va être vue : morceau montré, Discord
+        # ouvert. Le morceau et sa pochette partent ensemble.
+        cover, song = "", shown_song(self._cfg, self._media.current)
+        if song is not None and self._covers is not None and self._discord.status.connected:
+            cover = self._covers.lookup(song)
+            if cover is None:
+                return                     # recherche en cours : rappelé par covers.found
+        self._discord.set_presence(self._presence(cover))
 
     def _mute_strip(self) -> int | None:
         """Strip dont le Muet suit le micro de Discord, ou None (option coupée)."""
@@ -696,6 +708,8 @@ class MainWindow(QMainWindow):
             self._vm.set_mute(index, mute)
 
     def _on_discord_status(self, status: DiscordStatus) -> None:
+        if status.connected:
+            self._show_presence()          # Discord vient de s'ouvrir : la pochette peut être cherchée
         if not status.voice:
             self._discord_mute = None
             self._mute_link.discord_lost()

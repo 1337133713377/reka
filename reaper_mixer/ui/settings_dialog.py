@@ -1502,8 +1502,10 @@ class SettingsDialog(QDialog):
                                   "ligne 2. Ni tes canaux, ni le nom de tes plugins, ni ta musique ne sont "
                                   "envoyés.",
             discord_rpc.LIVE_MUSIC: "Tes amis voient le titre et l'artiste du morceau qui joue sur ce PC, "
-                                    "quelle que soit l'application (navigateur compris). En pause : le "
-                                    "nombre de VST actifs et la ligne 2.",
+                                    "quelle que soit l'application (navigateur compris), et la pochette de "
+                                    "l'album avec le logo REKA en petit. Pour la trouver, REKA cherche le "
+                                    "titre et l'artiste sur Deezer. En pause : le nombre de VST actifs et la "
+                                    "ligne 2.",
             discord_rpc.LIVE_TEXT: "Tes amis voient ces deux lignes. Rien d'autre n'est envoyé : ni tes "
                                    "canaux, ni ta musique."}[mode]
         self.discord_live_hint.setText(f"{shown} S'y ajoutent la durée de la session et un bouton pour "

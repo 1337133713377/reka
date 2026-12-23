@@ -44,6 +44,7 @@ from typing import Callable
 from PySide6.QtCore import QObject, Signal
 
 from core import config
+from core.media import MediaInfo
 
 log = logging.getLogger(__name__)
 
@@ -57,7 +58,7 @@ DOWNLOAD_URL = "https://github.com/1337133713377/reka"
 REDIRECT_URI = "http://localhost"        # à déclarer dans l'application Discord (OAuth2)
 TOKEN_URL = "https://discord.com/api/oauth2/token"
 SCOPES = ("rpc", "rpc.voice.read", "rpc.voice.write")
-LARGE_IMAGE = "reka"                     # image « reka » de l'application (Rich Presence → Art Assets)
+LOGO_IMAGE = "reka"                      # image « reka » de l'application (Rich Presence → Art Assets)
 
 OP_HANDSHAKE, OP_FRAME, OP_CLOSE, OP_PING, OP_PONG = range(5)
 HEADER = struct.Struct("<II")            # code de l'opération, taille du JSON
@@ -168,21 +169,32 @@ def shows_music(cfg: dict) -> bool:
     return DiscordSettings.from_config(cfg).presence and live_mode(cfg) == LIVE_MUSIC
 
 
-def presence_from_config(cfg: dict, fallback_state: str = "", start: int = 0, music=None,
-                         effects: int = 0) -> "Presence":
+def shown_song(cfg: dict, music: MediaInfo | None) -> MediaInfo | None:
+    """Le morceau à montrer sur le profil, ou None : musique pas choisie, en pause, rien."""
+    if music is None or not (music.playing and music.title and shows_music(cfg)):
+        return None
+    return music
+
+
+def presence_from_config(cfg: dict, fallback_state: str = "", start: int = 0,
+                         music: MediaInfo | None = None, effects: int = 0,
+                         cover: str = "") -> "Presence":
     """Les deux lignes choisies dans les réglages (discord.details / discord.state).
     Une ligne vide reprend le texte d'origine : « Console de mixage audio », et
     les moteurs de la session (`fallback_state`).
 
-    Profil vivant (live_mode) : le morceau en cours (`music`, un MediaInfo) prend les
-    deux lignes tant qu'il joue ; sinon le nombre d'effets actifs prend la première."""
-    section, mode = cfg.get("discord") or {}, live_mode(cfg)
+    Profil vivant (live_mode) : le morceau en cours (`music`) prend les deux lignes tant
+    qu'il joue, et la pochette de son album (`cover`, une adresse web) prend l'image ;
+    sinon le nombre d'effets actifs prend la première ligne."""
+    section, mode, song = cfg.get("discord") or {}, live_mode(cfg), shown_song(cfg, music)
+    active = f"{effects} VST actif{'s' if effects > 1 else ''}" if effects > 0 else ""
     details = _line(section.get("details") or "") or Presence.details
     state = _line(section.get("state") or "") or fallback_state
-    if mode == LIVE_MUSIC and music is not None and music.playing and music.title:
-        details, state = _line(f"♪ {music.title}"), _line(music.artist) or state
-    elif mode != LIVE_TEXT and effects > 0:
-        details = f"{effects} VST actif{'s' if effects > 1 else ''}"
+    if song is not None:
+        return Presence(details=_line(f"♪ {song.title}"), state=_line(song.artist) or state, start=start,
+                        cover=cover, album=song.album if cover else "", badge=active)
+    if mode != LIVE_TEXT and active:
+        details = active
     return Presence(details=details, state=state, start=start)
 
 
@@ -199,11 +211,20 @@ class Presence:
     details: str = "Console de mixage audio"
     state: str = ""
     start: int = 0                # début de la session (secondes Unix) : « depuis 12:34 »
+    cover: str = ""               # adresse web de la pochette : le logo de REKA passe en petit rond
+    album: str = ""               # au survol de la pochette
+    badge: str = ""               # au survol du logo, après la version (VST actifs)
 
     def activity(self) -> dict:
+        about = " · ".join(filter(None, (f"{config.APP_NAME} {config.APP_VERSION}", self.badge)))
+        if self.cover:
+            assets = {"large_image": self.cover, "small_image": LOGO_IMAGE, "small_text": about}
+            if _line(self.album):
+                assets["large_text"] = _line(self.album)
+        else:
+            assets = {"large_image": LOGO_IMAGE, "large_text": about}
         activity: dict = {
-            "assets": {"large_image": LARGE_IMAGE,
-                       "large_text": f"{config.APP_NAME} {config.APP_VERSION}"},
+            "assets": assets,
             "buttons": [{"label": f"Télécharger {config.APP_NAME}", "url": DOWNLOAD_URL}],
             "instance": False,
         }
