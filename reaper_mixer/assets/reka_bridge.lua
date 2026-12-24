@@ -22,6 +22,10 @@
   Le câblage des pistes existantes n'est jamais modifié ; une piste n'est
   créée que lorsqu'on ajoute un effet à une strip qui n'en a pas.
 
+  Surnom et couleur d'un plugin (commande « label_fx ») : une étiquette d'un seul
+  mot, écrite et relue par l'app (core/fx_label.py), rangée dans le projet sous
+  l'identifiant du plugin (GUID). Elle part donc avec le .rpp.
+
   Analyseur de spectre (commande « spectrum ») : l'effet JSFX « REKA Spectrum »
   (Effects/REKA/reka_spectrum.jsfx, installé par l'app) est placé en dernier
   sur la piste de chaque strip, après tous ses effets ; il laisse passer le
@@ -138,6 +142,38 @@ local function strip_track(channel)
   local tr = find_track(channel)
   if not tr then error("aucune piste REAPER n'écoute les canaux de cette strip", 0) end
   return tr
+end
+
+-- ------------------------------------------- surnom et couleur d'un plugin
+local LABELS = "REKA_FX"     -- section du projet : GUID du plugin → étiquette
+
+local function fx_guid(tr, i)
+  if not (reaper.TrackFX_GetFXGUID and reaper.SetProjExtState) then return nil end
+  return reaper.TrackFX_GetFXGUID(tr, i)
+end
+
+local function get_label(tr, i)
+  local guid = fx_guid(tr, i)
+  if not guid then return "" end
+  local _, label = reaper.GetProjExtState(0, LABELS, guid)
+  return (label or ""):match("^%x*_%x*$") or ""
+end
+
+-- Étiquette vide : la clé est effacée du projet
+local function set_label(tr, i, label)
+  local guid = fx_guid(tr, i)
+  if guid then reaper.SetProjExtState(0, LABELS, guid, (label or ""):match("^%x*_%x*$") or "") end
+end
+
+local function delete_fx(tr, i)
+  set_label(tr, i, "")
+  reaper.TrackFX_Delete(tr, i)
+end
+
+local function guids(tr)
+  local set = {}
+  for i = 0, reaper.TrackFX_GetCount(tr) - 1 do set[fx_guid(tr, i) or ""] = true end
+  return set
 end
 
 -- ------------------------------------------------- analyseur de spectre
@@ -300,7 +336,13 @@ local function write_chain(channel, request)
     local ok, chunk = reaper.GetTrackStateChunk(tr, "", false)
     if ok then
       local _, chain = split_chain(chunk)
-      body = chain or "<FXCHAIN\n>"
+      local lines = {}
+      for i = 0, reaper.TrackFX_GetCount(tr) - 1 do
+        local label = get_label(tr, i)
+        if label ~= "" then lines[#lines + 1] = "FXLABEL " .. fx_guid(tr, i) .. " " .. label end
+      end
+      lines[#lines + 1] = chain or "<FXCHAIN\n>"
+      body = table.concat(lines, "\n")
     end
   end
   write_file(CHAIN_PATH, "CHAIN " .. request .. "\n" .. (body or "ERROR") .. "\nEND " .. request .. "\n")
@@ -308,7 +350,8 @@ end
 
 -- Effets d'un bloc <FXCHAIN …>, chargés sur une piste provisoire puis déplacés un par un
 -- à la fin de la piste de la strip : ses effets, son câblage et ses envois ne bougent pas.
-local function load_chain(channel, name, create, chain)
+-- `labels` : étiquette de chaque effet, dans l'ordre (vide : aucune à poser).
+local function load_chain(channel, name, create, chain, labels)
   if not reaper.TrackFX_CopyToTrack then
     error("cette version de REAPER ne sait pas déplacer un effet (5.95 ou plus récent)", 0)
   end
@@ -332,8 +375,11 @@ local function load_chain(channel, name, create, chain)
     loaded = reaper.TrackFX_GetCount(tmp)
     if loaded == 0 then error("REAPER n'a chargé aucun effet de cette chaîne", 0) end
     tr = tr or create_track(channel, name)
-    for _ = 1, loaded do
+    for n = 1, loaded do
       reaper.TrackFX_CopyToTrack(tmp, 0, tr, reaper.TrackFX_GetCount(tr), true)
+      if #labels == loaded and labels[n] ~= "" then
+        set_label(tr, reaper.TrackFX_GetCount(tr) - 1, labels[n])
+      end
     end
   end)
   reaper.DeleteTrack(tmp)
@@ -354,7 +400,7 @@ local HANDLERS = {
     if tr then reaper.GetSetMediaTrackInfo_String(tr, "P_NAME", a[2], true) end
   end,
   -- canal, nom de la strip, création autorisée (1/0), plugin ; et pour un effet venu
-  -- d'une chaîne partagée : actif (1/0), fichier de ses réglages (« vst_chunk »)
+  -- d'une chaîne partagée : actif (1/0), fichier de ses réglages (« vst_chunk »), étiquette
   add_fx = function(a)
     local settings = a[6] and a[6] ~= "" and take_file(a[6]) or nil
     local tr = find_track(a[1])
@@ -372,6 +418,7 @@ local HANDLERS = {
                 and reaper.TrackFX_SetNamedConfigParm(tr, fx, "vst_chunk", settings)
     end
     if a[5] == "0" then reaper.TrackFX_SetEnabled(tr, fx, false) end
+    if a[7] and a[7] ~= "" then set_label(tr, fx, a[7]) end
     save_project()
     if not applied then
       error("« " .. a[4] .. " » est chargé avec ses réglages par défaut : REAPER n'a pas repris "
@@ -380,13 +427,14 @@ local HANDLERS = {
   end,
   -- Chaîne partagée : effets d'une strip écrits dans chain.txt (canal, numéro de demande)
   export_chain = function(a) write_chain(a[1], a[2]) end,
-  -- … et chargés à la suite des siens : canal, nom de la strip, création autorisée (1/0), fichier
+  -- … et chargés à la suite des siens : canal, nom de la strip, création autorisée (1/0),
+  -- fichier, puis l'étiquette de chaque effet si l'un d'eux en a une
   load_chain = function(a)
     local chain = take_file(a[4])
     if not chain or not chain:match("^<FXCHAIN") then
       error("la chaîne d'effets à charger est illisible", 0)
     end
-    load_chain(a[1], a[2], a[3], (chain:gsub("%s+$", "")))
+    load_chain(a[1], a[2], a[3], (chain:gsub("%s+$", "")), { table.unpack(a, 5) })
     save_project()
   end,
   -- Chaîne remplacée : retire les `a[2]` premiers effets, seulement si d'autres ont suivi
@@ -397,16 +445,16 @@ local HANDLERS = {
       if not is_analyzer(tr, i) then user_fx[#user_fx + 1] = i end
     end
     if #user_fx <= count then error("rien n'a été chargé : tes effets sont gardés", 0) end
-    for n = count, 1, -1 do reaper.TrackFX_Delete(tr, user_fx[n]) end
+    for n = count, 1, -1 do delete_fx(tr, user_fx[n]) end
     save_project()
   end,
   remove_fx = function(a)
-    reaper.TrackFX_Delete(strip_track(a[1]), tonumber(a[2]))
+    delete_fx(strip_track(a[1]), tonumber(a[2]))
     save_project()
   end,
   -- Déplace (ou copie) un effet, dans sa chaîne ou vers la piste d'une autre strip :
   -- canal source, index, canal cible, nom de la strip cible, création autorisée
-  -- (1/0), index d'arrivée, copie (1/0). Les réglages du plugin suivent.
+  -- (1/0), index d'arrivée, copie (1/0). Les réglages et l'étiquette du plugin suivent.
   move_fx = function(a)
     if not reaper.TrackFX_CopyToTrack then
       error("cette version de REAPER ne sait pas déplacer un effet (5.95 ou plus récent)", 0)
@@ -425,11 +473,27 @@ local HANDLERS = {
     if dst == src and not copy then last = last - 1 end  -- déplacement : la chaîne garde sa taille
     local to = math.max(0, math.min(tonumber(a[6]) or last, last))
     if dst == src and not copy and to == from then return end
+    local label, known = get_label(src, from), guids(dst)
     reaper.TrackFX_CopyToTrack(src, from, dst, to, not copy)
+    if label ~= "" then            -- posée sur le plugin arrivé, s'il a changé d'identifiant
+      for i = 0, reaper.TrackFX_GetCount(dst) - 1 do
+        if not known[fx_guid(dst, i)] then set_label(dst, i, label) end
+      end
+    end
     save_project()
   end,
   fx_enabled = function(a)
     reaper.TrackFX_SetEnabled(strip_track(a[1]), tonumber(a[2]), a[3] == "1")
+    save_project()
+  end,
+  -- Surnom et couleur d'un effet : canal, index, étiquette (vide : retirée)
+  label_fx = function(a)
+    local tr, fx = strip_track(a[1]), tonumber(a[2])
+    if not (reaper.TrackFX_GetFXGUID and reaper.SetProjExtState) then
+      error("cette version de REAPER ne sait pas garder le surnom d'un effet (5.95 ou plus récent)", 0)
+    end
+    if not fx or fx < 0 or fx >= reaper.TrackFX_GetCount(tr) then error("effet introuvable", 0) end
+    set_label(tr, fx, a[3])
     save_project()
   end,
   chain_enabled = function(a)
@@ -562,6 +626,7 @@ local function build_state()
         reaper.TrackFX_GetEnabled(tr, i) and 1 or 0,
         reaper.TrackFX_GetOpen(tr, i) and 1 or 0,
         fx_latency(tr, i),
+        get_label(tr, i),
       }, "\t")
     end
   end

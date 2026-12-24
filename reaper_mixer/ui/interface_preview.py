@@ -51,7 +51,7 @@ def _build(orientation: str, density: str) -> QWidget:
     for index, (name, level, muted) in enumerate(PREVIEW_STRIPS[:count]):
         strip = StripWidget(index, name, list(PREVIEW_ROUTES), apps_button=index == 1)
         strip.set_layout(orientation, density)
-        strip.fx_list.set_effects([(fx, on, False) for fx, on in PREVIEW_EFFECTS[:3 - index]])
+        strip.fx_list.set_effects([(fx, on, False, "", "") for fx, on in PREVIEW_EFFECTS[:3 - index]])
         strip.fader.setValue(-6.0 if index else 0.0)
         strip._show_value(strip.fader.value())
         strip.mute.setChecked(muted)

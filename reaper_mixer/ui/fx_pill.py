@@ -2,10 +2,11 @@
 Pill d'un plugin VST dans la section Effets d'un strip.
 
 Clic = ouvrir / fermer l'interface du plugin. Clic droit = menu (ouvrir,
-bypass, mesurer sa charge, supprimer). Glisser = déplacer le plugin dans la
+bypass, surnom et couleur, mesurer sa charge, supprimer). Glisser = déplacer le plugin dans la
 chaîne ou vers une autre strip (Ctrl maintenu : le copier). Un plugin en
 bypass est grisé et barré ; un plugin dont l'interface est ouverte a une
-bordure verte.
+bordure verte. Un plugin qui a un surnom ou une couleur (core/fx_label.py) les
+porte à la place des siens ; son vrai nom reste dans l'info-bulle.
 """
 
 from __future__ import annotations
@@ -44,18 +45,25 @@ def format_cost(core_percent: float, cores: int) -> str:
             else "négligeable (moins de 0,5 % d'un cœur)")
 
 
+def tint(enabled: bool) -> float:
+    """Part de la couleur choisie dans le fond : plus légère en bypass, où le texte est grisé."""
+    return 0.3 if enabled else 0.12
+
+
 class FxPill(QWidget):
     clicked = Signal()                 # ouvrir / fermer l'interface
     bypassRequested = Signal(bool)     # True = réactiver, False = bypass
     removeRequested = Signal()
     measureRequested = Signal()        # mesurer la charge CPU du plugin
+    labelRequested = Signal()          # choisir son surnom et sa couleur
 
     def __init__(self, name: str, enabled: bool = True, is_open: bool = False,
-                 parent: QWidget | None = None) -> None:
+                 parent: QWidget | None = None, alias: str = "", color: str = "") -> None:
         super().__init__(parent)
         self._name = name
         self._enabled = enabled
         self._open = is_open
+        self._alias, self._color = alias, color
         self._hover = False
         self._pressed = False
         self._press_pos = None
@@ -66,14 +74,16 @@ class FxPill(QWidget):
         self.index = -1
         self.draggable = False
         self.measurable = False
+        self.labelable = False
         self.setFixedHeight(PILL_HEIGHT)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self._refresh_tooltip()
 
-    def set_info(self, name: str, enabled: bool, is_open: bool) -> None:
-        if (name, enabled, is_open) != (self._name, self._enabled, self._open):
-            self._name, self._enabled, self._open = name, enabled, is_open
+    def set_info(self, name: str, enabled: bool, is_open: bool, alias: str = "", color: str = "") -> None:
+        info = (name, enabled, is_open, alias, color)
+        if info != (self._name, self._enabled, self._open, self._alias, self._color):
+            self._name, self._enabled, self._open, self._alias, self._color = info
             self._refresh_tooltip()
             self.update()
 
@@ -90,14 +100,27 @@ class FxPill(QWidget):
             self._cost = text
             self._refresh_tooltip()
 
-    def set_abilities(self, draggable: bool, measurable: bool) -> None:
+    def set_abilities(self, draggable: bool, measurable: bool, labelable: bool = False) -> None:
+        self.labelable = labelable
         if (draggable, measurable) != (self.draggable, self.measurable):
             self.draggable, self.measurable = draggable, measurable
             self._refresh_tooltip()
 
     @property
     def name(self) -> str:
+        """Vrai nom du plugin."""
         return self._name
+
+    @property
+    def label(self) -> str:
+        """Texte affiché : le surnom s'il y en a un."""
+        return self._alias or self._name
+
+    @property
+    def color(self) -> str | None:
+        """Couleur de la pill : celle du plugin, sinon celle des plugins du canal ou de la
+        console (réglages → Couleurs) ; None si elle suit le thème."""
+        return self._color or styles.element_color("fx_pill", self.color_scope)
 
     @property
     def slow(self) -> bool:
@@ -109,15 +132,17 @@ class FxPill(QWidget):
         styles.smooth(p)
         rect = QRectF(0.5, 0.5, self.width() - 1, self.height() - 1)
 
-        custom = styles.element_color("fx_pill", self.color_scope)
+        custom = self.color
         if self._open:
             border = styles.color(custom or styles.GREEN_NEON, 0.9)
         elif self._hover:
-            border = styles.color(styles.accent_bright("fx_pill", self.color_scope), 0.55)
+            bright = (styles.mix(self._color, styles.WHITE, styles.HOVER_TOWARD_WHITE) if self._color
+                      else styles.accent_bright("fx_pill", self.color_scope))
+            border = styles.color(bright, 0.55)
         else:
             border = QColor(styles.mix(styles.PILL_BORDER, custom, 0.55) if custom else styles.PILL_BORDER)
         lcd = styles.INTERFACE.lcd           # « Lecteur 2000 » : afficheur LCD
-        base = styles.mix(styles.PILL_BG, custom, 0.3) if custom else styles.PILL_BG
+        base = styles.mix(styles.PILL_BG, custom, tint(self._enabled)) if custom else styles.PILL_BG
         fill = QColor(base).lighter(125 if self._hover else 100)
         p.setPen(QPen(border, 1))
         p.setBrush(fill)
@@ -131,7 +156,7 @@ class FxPill(QWidget):
         text_color = styles.LCD_TEXT if lcd else styles.TEXT_PRIMARY
         p.setPen(QColor(text_color if self._enabled else styles.TEXT_MUTED))
         text_rect = rect.adjusted(PADDING_X, 0, -PADDING_X - (8 if self.slow else 0), 0)
-        text = p.fontMetrics().elidedText(self._name, Qt.TextElideMode.ElideRight,
+        text = p.fontMetrics().elidedText(self.label, Qt.TextElideMode.ElideRight,
                                           int(text_rect.width()))
         p.drawText(text_rect, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, text)
         if self.slow:
@@ -181,27 +206,34 @@ class FxPill(QWidget):
         self._pressed = False
         self._press_pos = None
 
-    def contextMenuEvent(self, event) -> None:  # noqa: N802
+    def context_menu(self) -> QMenu:
         menu = QMenu(self)
-        open_action = menu.addAction("Fermer l'interface" if self._open else "Ouvrir l'interface")
-        bypass_action = menu.addAction("Réactiver" if not self._enabled else "Désactiver (bypass)")
-        measure_action = None
+        menu.addAction("Fermer l'interface" if self._open else "Ouvrir l'interface").setData("open")
+        menu.addAction("Désactiver (bypass)" if self._enabled else "Réactiver").setData("bypass")
+        if self.labelable:
+            menu.addAction("Surnom et couleur…").setData("label")
         if self.measurable:
-            measure_action = menu.addAction("Mesurer sa charge CPU")
-            measure_action.setEnabled(self._enabled)
+            measure = menu.addAction("Mesurer sa charge CPU")
+            measure.setData("measure")
+            measure.setEnabled(self._enabled)
         menu.addSeparator()
-        remove_action = menu.addAction("Supprimer")
-        chosen = menu.exec(event.globalPos())
-        if chosen is None:
-            return
-        if chosen is open_action:
-            self.clicked.emit()
-        elif chosen is bypass_action:
+        menu.addAction("Supprimer").setData("remove")
+        return menu
+
+    def run_menu_action(self, key: str) -> None:
+        if key == "bypass":
             self.bypassRequested.emit(not self._enabled)
-        elif chosen is measure_action:
-            self.measureRequested.emit()
-        elif chosen is remove_action:
-            self.removeRequested.emit()
+        else:
+            {"open": self.clicked, "label": self.labelRequested, "measure": self.measureRequested,
+             "remove": self.removeRequested}[key].emit()
+
+    def contextMenuEvent(self, event) -> None:  # noqa: N802
+        menu = self.context_menu()
+        chosen = menu.exec(event.globalPos())
+        key = chosen.data() if chosen is not None else None
+        menu.deleteLater()
+        if key:                        # le menu est refermé : une fenêtre peut s'ouvrir
+            self.run_menu_action(key)
 
     def _refresh_tooltip(self) -> None:
         state = "actif" if self._enabled else "désactivé (bypass)"
@@ -212,5 +244,6 @@ class FxPill(QWidget):
                 latency += " (retarde nettement la voix : préfère un mode « zéro latence »)"
         cost = f"\nCharge mesurée : {self._cost}" if self._cost else ""
         drag = " · Glisser : déplacer (Ctrl : copier)" if self.draggable else ""
-        self.setToolTip(f"{self._name} — {state}{latency}{cost}\n"
+        title = f"{self._alias}\n{self._name}" if self._alias else self._name
+        self.setToolTip(f"{title} — {state}{latency}{cost}\n"
                         f"Clic : interface · Clic droit : options{drag}")

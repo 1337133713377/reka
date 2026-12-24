@@ -10,6 +10,7 @@ n'importe quelle sauvegarde (⚙ → Général → Importer…) et se partage.
 Ce qui est repris, piste par piste :
   - les effets VST2 et VST3 (FX d'entrée puis FX de la piste, dans l'ordre),
     avec leurs réglages et leur bypass ;
+  - le surnom et la couleur donnés dans REKA (core/fx_label.py) ;
   - le bypass de toute la chaîne (bouton FX de la piste).
 
 Chaque strip reçoit les effets de la piste qui écoute ses canaux Voicemeeter
@@ -42,6 +43,7 @@ from pathlib import Path
 
 from core import backup
 from core.effects import HOST_REKA
+from core.fx_label import RPP_SECTION, label_fields, unpack_label
 from core.reaper_ctrl import TrackInfo, strip_tracks
 from core.reka_host import (MAX_FX_PER_STRIP, MAX_STATE_BYTES, clean_chains, empty_chains,
                             save_chains_file, scan_plugins)
@@ -158,6 +160,7 @@ class RppFx:
     state: bytes | None = None    # réglages au format de reka-host, ou None
     state_error: bool = False     # réglages présents mais illisibles
     instrument: bool = False
+    ident: str = ""           # identifiant de l'effet dans le projet (FXID)
 
 
 @dataclass(frozen=True)
@@ -305,17 +308,21 @@ def _disabled(fx: RppFx) -> RppFx:
 
 def parse_chain(chain: Node) -> list[RppFx]:
     """Effets d'un bloc <FXCHAIN> ou <FXCHAIN_REC>, dans l'ordre. Une ligne
-    « BYPASS bypass hors-ligne » précède chaque effet."""
+    « BYPASS bypass hors-ligne » précède chaque effet, « FXID {…} » le suit."""
     result: list[RppFx] = []
     bypassed = offline = False
+    single = False                                # le dernier bloc lu était un effet seul
     for item in chain.items:
         if isinstance(item, list):
+            if item and item[0] == "FXID" and len(item) > 1 and single:
+                result[-1] = replace(result[-1], ident=item[1].upper())
             if item and item[0] == "BYPASS":
                 bypassed = len(item) > 1 and item[1] == "1"
                 offline = len(item) > 2 and item[2] == "1"
             continue
         enabled = not (bypassed or offline)
         bypassed = offline = False
+        single = item.name == "VST"
         if item.name == "VST":
             result.append(parse_vst(item, enabled))
         elif item.name == "CONTAINER":           # REAPER 7 : effets regroupés, mis à plat
@@ -326,6 +333,17 @@ def parse_chain(chain: Node) -> list[RppFx]:
             name = split_display_name(label)[0] if ":" in label else Path(label).stem or label
             result.append(RppFx(kind=OTHER_KINDS[item.name], name=name, enabled=enabled))
     return result
+
+
+def project_labels(root: Node) -> dict[str, tuple[str, str]]:
+    """(surnom, couleur) des effets étiquetés dans REKA, par identifiant d'effet."""
+    labels = {}
+    for state in root.children("EXTSTATE"):
+        for section in state.children(RPP_SECTION):
+            for line in section.lines():
+                if len(line) == 2:
+                    labels[line[0].upper()] = unpack_label(line[1])
+    return labels
 
 
 def project_tracks(root: Node) -> list[RppTrack]:
@@ -432,7 +450,7 @@ def convert_project(path: Path, cfg: dict, plugins: list[PluginInfo] | None = No
     plugins installés (cherchés sur le disque si None), pour retrouver chaque
     plugin par son nom de fichier."""
     root, _data = read_project(path)
-    tracks = project_tracks(root)
+    tracks, labels = project_tracks(root), project_labels(root)
     channels = strip_channels(cfg)
     names = list(cfg.get("ui", {}).get("strip_names", []))
     names += [f"Strip {i + 1}" for i in range(len(names), len(channels))]
@@ -477,6 +495,7 @@ def convert_project(path: Path, cfg: dict, plugins: list[PluginInfo] | None = No
                 "format": fx.kind, "path": found or fx.file or fx.name, "uid": fx.uid,
                 "name": fx.name, "vendor": fx.vendor, "enabled": fx.enabled,
                 "state": base64.b64encode(fx.state).decode("ascii") if fx.state else "",
+                **label_fields(*labels.get(fx.ident, ("", ""))),
             })
         conversion.strips.append((names[i], track.name, len(strip["fx"])))
 

@@ -55,7 +55,8 @@ from core import config
 from core.chain_file import (MISSING, PRESENT, UNSUPPORTED, ChainCheck, ChainFx, ChainReply,
                              file_key)
 from core.effects import HOST_REKA, EffectsHost, parse_spectrum, samples_to_ms
-from core.reaper_ctrl import FxInfo, TrackInfo
+from core.fx_label import clean_alias, clean_color, label_fields
+from core.reaper_ctrl import MISSING_SUFFIX, FxInfo, TrackInfo
 from core.voicemeeter_ctrl import edition, input_channel, strip_map
 from core.vst_scanner import PluginInfo
 
@@ -220,6 +221,7 @@ def _clean_fx(fx: Any) -> dict | None:
         "vendor": str(fx.get("vendor", ""))[:200],
         "enabled": bool(fx.get("enabled", True)),
         "state": state,
+        **label_fields(fx.get("alias"), fx.get("color")),
     }
 
 
@@ -356,7 +358,7 @@ def parse_state(message: dict, names: list[str]) -> tuple[EngineStatus, list[Tra
                 continue
             label = str(fx.get("name") or "?")
             if fx.get("missing"):
-                label += " (introuvable)"
+                label += MISSING_SUFFIX
             fmt = str(fx.get("format") or "").upper()
             try:
                 latency = int(fx.get("latency", -1))
@@ -364,7 +366,8 @@ def parse_state(message: dict, names: list[str]) -> tuple[EngineStatus, list[Tra
                 latency = -1
             fx_list.append(FxInfo(f"{fmt}: {label}" if fmt else label,
                                   bool(fx.get("enabled", True)) and not fx.get("missing"),
-                                  bool(fx.get("open", False)), latency))
+                                  bool(fx.get("open", False)), latency,
+                                  clean_alias(fx.get("alias")), clean_color(fx.get("color"))))
         tracks.append(TrackInfo(name, bool(strip.get("enabled", True)), tuple(fx_list), index=i))
     return status, tracks
 
@@ -409,6 +412,7 @@ class RekaHostController(EffectsHost):
     manages_fx = True
     can_move_fx = True
     can_share_chain = True
+    can_label_fx = True
     empty_hint = ""
 
     def __init__(self, cfg: dict, parent: QObject | None = None,
@@ -618,6 +622,10 @@ class RekaHostController(EffectsHost):
         self._command({"cmd": "fx_enabled", "strip": strip, "index": fx_index,
                        "enabled": bool(enabled)})
 
+    def set_fx_label(self, strip: int, fx_index: int, alias: str, color: str) -> None:
+        self._command({"cmd": "fx_label", "strip": strip, "index": fx_index,
+                       "alias": clean_alias(alias), "color": clean_color(color)})
+
     def set_chain_enabled(self, strip: int, enabled: bool) -> None:
         self._command({"cmd": "chain_enabled", "strip": strip, "enabled": bool(enabled)})
 
@@ -656,7 +664,7 @@ class RekaHostController(EffectsHost):
             ChainFx(kind=fx["format"], name=fx.get("name") or _stem(fx["path"]),
                     vendor=fx.get("vendor", ""), file=Path(fx["path"].replace("\\", "/")).name,
                     uid=fx.get("uid", ""), enabled=bool(fx.get("enabled", True)),
-                    state=fx.get("state", ""))
+                    state=fx.get("state", ""), alias=fx.get("alias", ""), color=fx.get("color", ""))
             for fx in self._doc_strip(strip).get("fx", [])))
 
     def _answer_chain_requests(self, expired_only: bool = False) -> None:
@@ -702,7 +710,8 @@ class RekaHostController(EffectsHost):
         first = replace and before + len(wanted) > MAX_FX_PER_STRIP
         messages = [{"cmd": "add_fx", "strip": strip, "plugin": {
             "format": fx.kind, "path": path, "uid": fx.uid, "name": fx.name, "vendor": fx.vendor,
-            "enabled": fx.enabled, "state": fx.state}} for fx, path in wanted]
+            "enabled": fx.enabled, "state": fx.state,
+            **label_fields(fx.alias, fx.color)}} for fx, path in wanted]
         removal = [{"cmd": "remove_fx", "strip": strip, "index": 0}] * (before if replace else 0)
         messages = removal + messages if first else messages + removal
         if not messages:
@@ -728,7 +737,8 @@ class RekaHostController(EffectsHost):
             strips = list(self._doc.get("strips", []))
         return [TrackInfo(names[i], bool(strip.get("enabled", True)),
                           tuple(FxInfo(f"{fx['format']}: {fx.get('name') or _stem(fx['path'])}",
-                                       bool(fx.get("enabled", True)), False)
+                                       bool(fx.get("enabled", True)), False,
+                                       alias=fx.get("alias", ""), color=fx.get("color", ""))
                                 for fx in strip.get("fx", [])), index=i)
                 for i, strip in enumerate(strips)]
 

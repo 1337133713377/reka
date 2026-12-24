@@ -2,6 +2,15 @@ Télécharge **REKA.exe** et lance-le. Il faut Voicemeeter (Potato ou Banana) et
 effets, REAPER, FL Studio ou Equalizer APO. REKA se met ensuite à jour toute seule (pill
 « Mise à jour » du Master). Pour voir la console sans rien installer : `REKA.exe --demo`.
 
+## 1.1.1
+
+- **Surnom et couleur par plugin** : clic droit sur un effet → **Surnom et couleur…**. « Pro-Q 4 »
+  devient « Ma voix claire », en bleu si tu veux, et deux Pro-Q peuvent avoir chacun le leur. Ils
+  suivent le plugin quand tu le déplaces ou le copies sur une autre entrée, et partent avec lui
+  dans les fichiers `.rekafx` et `.reka`. Le vrai nom reste affiché au survol. Avec REAPER, le
+  moteur REKA (intégré) et Equalizer APO, sur la console comme sur l'écran Pulse.
+- Un effet coloré mis en bypass a maintenant une teinte plus légère : son nom reste lisible.
+
 ## 1.1.0
 
 - **Chaînes d'effets à partager** : le bouton **⋯** à côté du badge FX enregistre les effets

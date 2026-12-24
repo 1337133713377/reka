@@ -53,7 +53,7 @@ Faders, mutes, VU-mètres et routing de **Voicemeeter Potato ou Banana**, sans j
 
 ### 🎛️ Tes VST, strip par strip
 
-Ajoute, coupe, règle et **déplace à la souris** tes plugins VST2, VST3 et CLAP sur chaque entrée.
+Ajoute, coupe, règle et **déplace à la souris** tes plugins VST2, VST3 et CLAP sur chaque entrée. Donne-leur un **surnom et une couleur** : « Pro-Q 4 » devient « Ma voix claire ».
 
 </td>
 <td width="33%" valign="top">

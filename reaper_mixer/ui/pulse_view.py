@@ -747,6 +747,10 @@ class PulseView(QWidget):
     def fx_measure(self, index: int, fx_index: int) -> None:
         self._w.measure_effect(index, fx_index)
 
+    def fx_label(self, index: int, fx_index: int) -> None:
+        """Surnom et couleur d'un plugin."""
+        self._w.label_effect(index, fx_index)
+
     def fx_move(self, src_strip: int, src_fx: int, dst_strip: int, gap: int, copy: bool) -> None:
         """Pill glissée vers une autre place (ou une autre entrée ; Ctrl : copie)."""
         self._w.move_effect(src_strip, src_fx, dst_strip, gap, copy)
@@ -777,9 +781,10 @@ class PulseView(QWidget):
             return
         row = rows[fx_index]
         key = pw.run_menu(self, [
-            pm.header(row.name),
+            pm.header(row.title),
             pm.item("Ouvrir / fermer la fenêtre", "open"),
             pm.item("Bypass", "bypass", checked=not row.enabled),
+            pm.item("Surnom et couleur…", "label") if getattr(self.host, "can_label_fx", False) else None,
             pm.SEP,
             pm.item("Supprimer…", "remove")], pos)
         if key == "open":
@@ -787,6 +792,8 @@ class PulseView(QWidget):
         elif key == "bypass":
             self.host.set_fx_enabled(index, fx_index, not row.enabled)
             self.log(f"{self._name(index)}  plugin {fx_index + 1} {'actif' if not row.enabled else 'en bypass'}")
+        elif key == "label":
+            self.fx_label(index, fx_index)
         elif key == "remove":
             self.fx_remove(index, fx_index)
 

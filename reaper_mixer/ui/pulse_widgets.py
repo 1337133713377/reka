@@ -180,12 +180,13 @@ def run_menu(parent: QWidget, items: list[pm.MenuItem], global_pos) -> str | Non
         return None
     menu = QMenu(parent)                           # habillé par la feuille de style de REKA
     for entry in items:
+        text = entry.text.replace("&", "&&")       # « Voix & basse » : pas un raccourci clavier
         if entry.kind == pm.SEPARATOR:
             menu.addSeparator()
         elif entry.kind == pm.HEADER:
-            menu.addAction(entry.text).setEnabled(False)
+            menu.addAction(text).setEnabled(False)
         else:
-            action = menu.addAction(("✓  " if entry.checked else "    ") + entry.text)
+            action = menu.addAction(("✓  " if entry.checked else "    ") + text)
             action.setData(entry.key)
             action.setEnabled(entry.enabled)
     chosen = menu.exec(global_pos)

@@ -35,7 +35,7 @@ import re
 import struct
 import sys
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QProcess
@@ -44,6 +44,7 @@ from core import config
 from core.chain_file import (MISSING, PRESENT, UNSUPPORTED, VST2, ChainCheck, ChainFx, ChainReply,
                              file_key, file_name)
 from core.effects import HOST_APO, EffectsHost
+from core.fx_label import clean_alias, clean_color, label_fields
 from core.reaper_ctrl import FxInfo, TrackInfo
 from core.voicemeeter_ctrl import edition, strip_map
 
@@ -242,6 +243,8 @@ def resolve_device(device: str, endpoints: list[Endpoint]) -> tuple[str, str]:
 class ApoPlugin:
     path: str
     enabled: bool = True
+    alias: str = ""                  # surnom et couleur (core/fx_label.py)
+    color: str = ""
 
     @property
     def name(self) -> str:
@@ -381,7 +384,8 @@ def chains_from_config(cfg: dict, count: int) -> list[ApoChain]:
     chains = []
     for index in range(count):
         row = rows[index] if index < len(rows) and isinstance(rows[index], dict) else {}
-        plugins = [ApoPlugin(str(p.get("path", "")), bool(p.get("enabled", True)))
+        plugins = [ApoPlugin(str(p.get("path", "")), bool(p.get("enabled", True)),
+                             clean_alias(p.get("alias")), clean_color(p.get("color")))
                    for p in row.get("plugins", []) if isinstance(p, dict) and p.get("path")]
         chains.append(ApoChain(str(row.get("device", "") or ""), bool(row.get("enabled", True)),
                                plugins))
@@ -407,6 +411,7 @@ class ApoController(EffectsHost):
     manages_fx = True
     can_move_fx = True
     can_share_chain = True
+    can_label_fx = True
 
     def __init__(self, cfg: dict, parent: QObject | None = None,
                  endpoints: list[Endpoint] | None = None) -> None:
@@ -434,7 +439,8 @@ class ApoController(EffectsHost):
     def strip_tracks(self) -> list[TrackInfo | None]:
         names = self._names()
         return [TrackInfo(names[i], chain.enabled,
-                          tuple(FxInfo(f"VST: {p.name}", p.enabled, False) for p in chain.plugins),
+                          tuple(FxInfo(f"VST: {p.name}", p.enabled, False, alias=p.alias, color=p.color)
+                                for p in chain.plugins),
                           index=i)
                 for i, chain in enumerate(self._chains)]
 
@@ -496,7 +502,7 @@ class ApoController(EffectsHost):
         saved = self._plugin_settings()
         plugin = source.plugins[src_index]
         if copy:
-            plugin = ApoPlugin(plugin.path, plugin.enabled)
+            plugin = replace(plugin)
             saved[id(plugin)] = saved.get(id(source.plugins[src_index]), "")
         else:
             del source.plugins[src_index]
@@ -509,7 +515,8 @@ class ApoController(EffectsHost):
         settings = self._plugin_settings()
         effects = tuple(ChainFx(kind=VST2, name=plugin.name, file=file_name(plugin.path),
                                 enabled=plugin.enabled,
-                                state=settings_to_state(settings.get(id(plugin), "")))
+                                state=settings_to_state(settings.get(id(plugin), "")),
+                                alias=plugin.alias, color=plugin.color)
                         for plugin in chain.plugins)
         lost = [plugin.name for plugin, fx in zip(chain.plugins, effects)
                 if settings.get(id(plugin)) and not fx.state]
@@ -544,7 +551,7 @@ class ApoController(EffectsHost):
         for fx in effects:
             path = paths.get(file_key(fx.file)) if fx.kind == VST2 else None
             if path is not None:
-                plugin = ApoPlugin(path, fx.enabled)
+                plugin = ApoPlugin(path, fx.enabled, fx.alias, fx.color)
                 saved[id(plugin)] = state_to_settings(fx.state)
                 added.append(plugin)
         if added:
@@ -555,6 +562,12 @@ class ApoController(EffectsHost):
         plugins = self._chains[strip].plugins
         if 0 <= fx_index < len(plugins):
             plugins[fx_index].enabled = enabled
+            self._changed()
+
+    def set_fx_label(self, strip: int, fx_index: int, alias: str, color: str) -> None:
+        plugins = self._chains[strip].plugins
+        if 0 <= fx_index < len(plugins):
+            plugins[fx_index].alias, plugins[fx_index].color = clean_alias(alias), clean_color(color)
             self._changed()
 
     def set_chain_enabled(self, strip: int, enabled: bool) -> None:
@@ -604,7 +617,8 @@ class ApoController(EffectsHost):
     def _changed(self, saved: dict[int, str] | None = None) -> None:
         self._cfg.setdefault("apo", {})["strips"] = [
             {"device": c.device, "enabled": c.enabled,
-             "plugins": [{"path": p.path, "enabled": p.enabled} for p in c.plugins]}
+             "plugins": [{"path": p.path, "enabled": p.enabled, **label_fields(p.alias, p.color)}
+                         for p in c.plugins]}
             for c in self._chains]
         self._write(saved)
         self.tracks_changed.emit(self.strip_tracks)
