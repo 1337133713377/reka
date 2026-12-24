@@ -66,7 +66,7 @@ def _wait(app, predicate, timeout=30.0):
 def _saved_gain(path: Path, strip: int) -> float | None:
     """Réglage du premier plugin d'une strip dans chains.json (None pendant une écriture)."""
     try:
-        return _gain(json.loads(path.read_text())["strips"][strip]["fx"][0]["state"])
+        return _gain(json.loads(path.read_text(encoding="utf-8"))["strips"][strip]["fx"][0]["state"])
     except (OSError, ValueError, KeyError, IndexError):
         return None
 
@@ -99,6 +99,10 @@ def test_real_host_with_real_plugin(qapp, cfg, tmp_path):
         fx = host.strip_tracks[0].fx[0]
         assert fx.display_name == "REKA Test Gain" and fx.enabled and fx.latency == 32
 
+        host.set_fx_label(0, 0, "Ma voix claire é", "#3B82F6")
+        assert _wait(qapp, lambda: (host.strip_tracks[0].fx[0].label, host.strip_tracks[0].fx[0].color)
+                     == ("Ma voix claire é", "#3b82f6"))
+        assert host.strip_tracks[0].fx[0].display_name == "REKA Test Gain"
         host.move_fx(0, 0, 3, 0, copy=True)
         host.set_fx_enabled(3, 0, False)
         assert _wait(qapp, lambda: len(host.strip_tracks[3].fx) == 1
@@ -110,7 +114,7 @@ def test_real_host_with_real_plugin(qapp, cfg, tmp_path):
 
         def saved_copy_disabled():
             try:
-                doc = json.loads(host.chains_file.read_text())
+                doc = json.loads(host.chains_file.read_text(encoding="utf-8"))
                 fx = doc["strips"][3]["fx"]
             except (OSError, ValueError):
                 return False
@@ -124,6 +128,10 @@ def test_real_host_with_real_plugin(qapp, cfg, tmp_path):
         assert first["uid"] == str(0x524B4731)
         assert _gain(first["state"]) == pytest.approx(0.5) == _gain(copy["state"])
         assert copy["enabled"] is False
+        assert (copy["alias"], copy["color"]) == ("Ma voix claire é", "#3b82f6")     # suit la copie
+        host.set_fx_label(0, 0, "", "")                                 # … qui a la sienne, à part
+        assert _wait(qapp, lambda: host.strip_tracks[0].fx[0].label == "REKA Test Gain")
+        assert host.strip_tracks[3].fx[0].label == "Ma voix claire é"
 
         # Plugin introuvable : erreur claire, rien d'ajouté
         host.add_fx(1, "VST2:Z:\\nulle\\part\\absent.dll")
@@ -141,7 +149,7 @@ def test_real_host_with_real_plugin(qapp, cfg, tmp_path):
         host.close(save_project=True)
 
     # Relance : la chaîne est rechargée avec ses réglages (ici, modifiés à la main)
-    saved = json.loads((tmp_path / "chains.json").read_text())
+    saved = json.loads((tmp_path / "chains.json").read_text(encoding="utf-8"))
     state = bytearray(base64.b64decode(saved["strips"][3]["fx"][0]["state"]))
     struct.pack_into("<f", state, 12, 0.25)
     saved["strips"][3]["fx"][0]["state"] = base64.b64encode(bytes(state)).decode()
@@ -150,6 +158,7 @@ def test_real_host_with_real_plugin(qapp, cfg, tmp_path):
     try:
         host.start()
         assert _wait(qapp, lambda: host.is_connected and host.strip_tracks[3].fx, 60)
+        assert host.strip_tracks[3].fx[0].label == "Ma voix claire é"
         host.save_project()
         assert _wait(qapp, lambda: _saved_gain(tmp_path / "chains.json", 3) == pytest.approx(0.25))
     finally:

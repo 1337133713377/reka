@@ -2,8 +2,9 @@
 //
 // Lancé par REKA (core/reka_host.py) avec --port et --token : il se connecte à
 // REKA en TCP sur 127.0.0.1, se présente, puis reçoit une commande JSON par
-// ligne (setup, load, add_fx, remove_fx, move_fx, fx_enabled, chain_enabled,
-// toggle_ui, rename, listen, spectrum, get_chains, quit) et renvoie l'état de ses chaînes.
+// ligne (setup, load, add_fx, remove_fx, move_fx, fx_enabled, fx_label,
+// chain_enabled, toggle_ui, rename, listen, spectrum, get_chains, quit) et renvoie
+// l'état de ses chaînes.
 //
 // Analyseur de spectre (commande « spectrum ») : le son de chaque strip, après
 // ses effets, alimente une FFT ; une quinzaine de fois par seconde l'hôte envoie
@@ -58,7 +59,7 @@ using json = nlohmann::json;
 namespace reka {
 namespace {
 
-constexpr const char* kVersion = "0.2.0";
+constexpr const char* kVersion = "0.3.0";
 constexpr int kProtocol = 1;
 constexpr UINT WM_APP_LINE = WM_APP + 1;
 constexpr UINT WM_APP_DISCONNECTED = WM_APP + 2;
@@ -84,6 +85,7 @@ struct Slot {
     std::unique_ptr<Plugin> plugin;  // nullptr : plugin introuvable sur ce PC
     bool enabled = true;
     std::string savedState;          // réglages (base64) d'un plugin introuvable
+    std::string alias, color;        // surnom et couleur choisis dans REKA (vides : aucun)
     HWND window = nullptr;
 };
 
@@ -256,6 +258,8 @@ void Host::sendState() {
                           {"enabled", slot->enabled},
                           {"open", slot->window != nullptr},
                           {"missing", slot->plugin == nullptr},
+                          {"alias", slot->alias},
+                          {"color", slot->color},
                           {"latency", slot->plugin ? slot->plugin->latency() : -1}});
         }
         strips.push_back({{"name", s.name}, {"enabled", s.enabled}, {"fx", fx}});
@@ -322,6 +326,13 @@ void Host::handle(const json& command) {
         if (fx) {
             std::lock_guard<std::mutex> lock(chainLock_);
             fx->enabled = command.value("enabled", true);
+        }
+    } else if (cmd == "fx_label") {
+        Strip* s = strip(arg(command, "strip"));
+        if (Slot* fx = slot(s, arg(command, "index"))) {
+            fx->alias = command.value("alias", "");
+            fx->color = command.value("color", "");
+            if (fx->window) SetWindowTextW(fx->window, windowTitle(*s, *fx).c_str());
         }
     } else if (cmd == "chain_enabled") {
         if (Strip* s = strip(arg(command, "strip"))) {
@@ -428,6 +439,8 @@ std::unique_ptr<Slot> Host::makeSlot(const json& fx, std::string& error, bool ke
     if (slot->desc.name.empty()) slot->desc.name = fileStem(slot->desc.path);
     slot->enabled = fx.value("enabled", true);
     slot->savedState = fx.value("state", "");
+    slot->alias = fx.value("alias", "");
+    slot->color = fx.value("color", "");
     logLine("chargement : " + slot->desc.path);
     slot->plugin = loadPlugin(slot->desc, error);
     if (!slot->plugin) {
@@ -537,7 +550,8 @@ void Host::cmdMove(const json& command) {
         // Nouvelle instance du même plugin, avec les mêmes réglages
         json description = {{"format", fx->desc.format}, {"path", fx->desc.path},
                             {"uid", fx->desc.uid}, {"name", fx->desc.name},
-                            {"vendor", fx->desc.vendor}, {"enabled", fx->enabled}};
+                            {"vendor", fx->desc.vendor}, {"enabled", fx->enabled},
+                            {"alias", fx->alias}, {"color", fx->color}};
         if (fx->plugin) {
             std::vector<uint8_t> state;
             if (fx->plugin->getState(state)) description["state"] = base64Encode(state);
@@ -575,7 +589,7 @@ json Host::chains() {
             fx.push_back({{"format", slot->desc.format}, {"path", slot->desc.path},
                           {"uid", slot->desc.uid}, {"name", slot->desc.name},
                           {"vendor", slot->desc.vendor}, {"enabled", slot->enabled},
-                          {"state", state}});
+                          {"state", state}, {"alias", slot->alias}, {"color", slot->color}});
         }
         strips.push_back({{"enabled", s.enabled}, {"fx", fx}});
     }
@@ -597,6 +611,7 @@ Slot* Host::slot(Strip* s, const json& value) {
 // ------------------------------------------------------------------ interfaces
 std::wstring Host::windowTitle(const Strip& s, const Slot& slot) const {
     std::string name = slot.plugin ? slot.plugin->desc().name : slot.desc.name;
+    if (!slot.alias.empty()) name = slot.alias + " (" + name + ")";
     return widen(name + " — " + s.name + " (REKA)");
 }
 

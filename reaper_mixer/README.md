@@ -69,7 +69,7 @@ sur son insert (désactivable dans ⚙ → Options).
 | Bouton Apps (strips virtuelles) | volume, mute et niveau de chaque application qui joue sur la strip |
 | Pill « Mise à jour » (Master) | apparaît quand une nouvelle version est en ligne ; clic pour l'installer |
 | Muet | coupe la strip |
-| Pill d'effet | clic = ouvrir/fermer l'interface du plugin, clic droit = bypass / mesurer sa charge CPU / supprimer ; **glisser** = le déplacer dans la chaîne ou vers une autre strip (Ctrl = copier) ; point ambre = plugin qui retarde la voix |
+| Pill d'effet | clic = ouvrir/fermer l'interface du plugin, clic droit = bypass / surnom et couleur / mesurer sa charge CPU / supprimer ; **glisser** = le déplacer dans la chaîne ou vers une autre strip (Ctrl = copier) ; point ambre = plugin qui retarde la voix ; survol = vrai nom du plugin, latence, charge |
 | Jauges CPU / GPU (Master) | charge du moteur d'effets et de tous ses plugins ; ambre puis rouge quand elle monte ; survol = détail (cœur, mémoire) |
 | Emplacement vide (« + ») | ajouter un effet (REAPER, Equalizer APO) ; FL Studio : l'afficher |
 | Badge FX ⏻ | bypass de toute la chaîne d'effets de la strip (FL Studio : envoi à l'insert) |
@@ -211,7 +211,7 @@ radio »), bouton **⋯** à côté du badge FX (sur l'écran Pulse : ce bouton,
 l'onglet *Effets*) :
 
 - **Enregistrer la chaîne d'effets…** écrit un petit fichier `.rekafx` : les effets dans
-  l'ordre, leurs réglages et leur bypass. Le nom du fichier devient celui de la chaîne. Aucun
+  l'ordre, leurs réglages, leur bypass, leur surnom et leur couleur. Le nom du fichier devient celui de la chaîne. Aucun
   chemin de ton PC n'y est écrit.
 - **Charger une chaîne d'effets…** montre d'abord la liste des effets du fichier. Ceux qui ne
   sont **pas installés** sur ce PC sont signalés, et le reste se charge quand même. On choisit
@@ -238,6 +238,27 @@ périphérique est proposé par pilote : **WDM** (le plus rapide), **MME** (le p
 compatible), **KS** et **ASIO** (ASIO en sortie : sur A1 seulement). *Aucun périphérique*
 libère l'entrée ou la sortie ; *Actualiser la liste* après avoir branché un appareil. Le
 changement est immédiat et Voicemeeter le retient.
+
+## Donner un surnom et une couleur à un plugin
+
+Clic droit sur la pill d'un plugin → **Surnom et couleur…** (sur l'écran Pulse aussi, y compris
+dans l'onglet *Effets*). « Pro-Q 4 (FabFilter) » devient « Ma voix claire », 40 caractères au plus,
+avec une des huit couleurs proposées ou la tienne. Ça ne concerne que ce plugin-là, pas les autres
+du même nom, et rien ne change dans le son. Le vrai nom reste dans l'info-bulle, en tête du menu
+de Pulse et dans la fenêtre *Surnom et couleur* ; **Tout effacer** le remet.
+
+Le surnom et la couleur suivent le plugin quand il est déplacé, copié (chaque copie peut ensuite
+avoir les siens), partagé dans un `.rekafx` ou exporté dans un `.reka`. Une version de REKA plus
+ancienne ouvre ces fichiers sans les montrer. Ils sont rangés avec le plugin :
+
+| Moteur | Où |
+|---|---|
+| **REAPER** | dans le projet `.rpp`, sous l'identifiant du plugin (section `REKA_FX`) ; REAPER lui-même affiche toujours le vrai nom |
+| **REKA (intégré)** | dans `%APPDATA%\REKA\chains.json` |
+| **Equalizer APO** | dans la config de REKA (`apo.strips`) |
+
+La couleur d'un plugin passe avant celle des plugins de la console ou du canal
+(⚙ → Couleurs). FL Studio gère ses effets lui-même : pas de surnom.
 
 ## Déplacer un effet à la souris
 
@@ -575,6 +596,7 @@ reaper_mixer/
 │   ├── reka_engine_fake.py faux reka-host (démo, tests) : référence lisible du protocole
 │   ├── chain_file.py       chaîne d'effets d'une entrée : fichier .rekafx
 │   ├── reaper_chain.py     conversion entre cette chaîne et les blocs d'effets de REAPER
+│   ├── fx_label.py         surnom et couleur d'un plugin
 │   ├── game_mode.py        jeu au premier plan (mode léger)
 │   ├── vst_scanner.py      liste des plugins (REAPER, cache, dossiers VST3)
 │   ├── engine_load.py      charge CPU / GPU / mémoire du moteur d'effets

@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import pump
+from conftest import pump, wait_for
 
 LUA = shutil.which("lua5.4") or shutil.which("lua54")
 pytestmark = pytest.mark.skipif(LUA is None, reason="Lua 5.4 absent")
@@ -337,3 +337,89 @@ def test_share_a_chain_with_reaper(qapp, cfg, tmp_path):
     finally:
         stop.write_text("stop")
         proc.wait(10)
+
+
+def test_label_follows_the_plugin_with_reaper(qapp, cfg, tmp_path):
+    """Surnom et couleur d'un plugin : rangés dans le projet REAPER, ils le suivent quand il
+    est déplacé, copié ou partagé, et s'en vont avec lui."""
+    from core.chain_file import ChainFx, read_chain, write_chain
+    from core.reaper_ctrl import ReaperController
+
+    cfg["reaper"]["resource_path"] = str(tmp_path / "reaper_res")
+    ctrl = ReaperController(cfg)
+    tracks, fails, chains, listed = [], [], [], []
+    ctrl.tracks_changed.connect(tracks.append)
+    ctrl.command_failed.connect(fails.append)
+    ctrl.chain_ready.connect(chains.append)
+    ctrl.installed_fx_ready.connect(listed.append)
+    env = ctrl.prepare_launch(Path("reaper.exe"))
+    summary = Path(env["REKA_IPC"]) / "fake_summary.txt"
+    stop = tmp_path / "stop"
+    proc = subprocess.Popen([LUA, str(HERE / "fake_reaper.lua"),
+                             str(tmp_path / "reaper_res" / "Scripts" / "__startup.lua"), str(stop)],
+                            env={**os.environ, **env}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def shown(strip):
+        track = tracks[-1][strip] if tracks else None
+        return [(fx.label, fx.color) for fx in track.fx] if track is not None else None
+
+    def becomes(strip, wanted):
+        assert wait_for(qapp, lambda: shown(strip) == wanted), (shown(strip), wanted, fails)
+
+    def stored(count):
+        assert wait_for(qapp, lambda: summary.is_file() and f"labels={count}\n" in summary.read_text())
+
+    voice, plain, limit = ("Ma voix claire é", "#3b82f6"), ("Pro-Q 4 (FabFilter)", ""), ("Plafond", "")
+    limiter = ("ReaLimit (Cockos)", "")
+    try:
+        ctrl.start()
+        assert ctrl.ping(10.0) and ctrl.can_label_fx
+        for name in ("VST3: Pro-Q 4 (FabFilter)", "VST3: Pro-Q 4 (FabFilter)", "VST: ReaLimit (Cockos)"):
+            ctrl.add_fx(0, name)
+        becomes(0, [plain, plain, limiter])
+        # Un seul des deux Pro-Q change ; son vrai nom reste connu
+        ctrl.set_fx_label(0, 1, " Ma voix\tclaire é ", "#3B82F6")
+        becomes(0, [plain, voice, limiter])
+        assert tracks[-1][0].fx[1].display_name == "Pro-Q 4 (FabFilter)"
+        ctrl.move_fx(0, 1, 0, 0)                             # dans sa chaîne
+        becomes(0, [voice, plain, limiter])
+        ctrl.move_fx(0, 0, 2, 0)                             # vers une entrée sans piste
+        becomes(2, [voice])
+        becomes(0, [plain, limiter])
+        ctrl.move_fx(2, 0, 0, 1, copy=True)                  # copie : chacun le sien ensuite
+        becomes(0, [plain, voice, limiter])
+        ctrl.set_fx_label(2, 0, "Autre", "")
+        becomes(2, [("Autre", "")])
+        assert shown(0) == [plain, voice, limiter]
+        stored(2)
+
+        # Chaîne partagée : dans le fichier, puis sur une autre entrée, à la bonne place
+        ctrl.request_chain(0)
+        assert wait_for(qapp, lambda: chains) and not chains[0].error
+        write_chain(tmp_path / "voix", chains[0].effects, "reaper")
+        loaded = list(read_chain(tmp_path / "voix.rekafx").effects)
+        assert [(fx.alias, fx.color) for fx in loaded] == [("", ""), voice, ("", "")]
+        ctrl.load_chain(1, loaded, replace=True)
+        becomes(1, [plain, voice, limiter])
+        # Effet venu d'un autre moteur : ajouté par son nom, son surnom aussi
+        ctrl.request_installed_fx()
+        assert wait_for(qapp, lambda: listed)
+        ctrl.load_chain(4, [ChainFx("VST2", "ReaLimit", "Cockos", "realimit.dll", alias=limit[0])])
+        becomes(4, [limit])
+        stored(4)
+
+        # Retiré, ou remplacé par une chaîne sans surnom : rien ne reste dans le projet
+        ctrl.remove_fx(4, 0)
+        becomes(4, [])
+        ctrl.load_chain(1, [loaded[0]], replace=True)
+        becomes(1, [plain])
+        ctrl.set_fx_label(2, 0, "", "")
+        becomes(2, [plain])
+        stored(1)
+        assert not fails
+        ctrl.set_fx_label(0, 7, "Personne", "")              # plugin parti entre-temps
+        assert wait_for(qapp, lambda: fails) and "introuvable" in fails[0]
+    finally:
+        stop.write_text("stop")
+        proc.wait(10)
+        ctrl.close(save_project=False)

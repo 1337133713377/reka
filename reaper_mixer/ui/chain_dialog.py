@@ -108,6 +108,8 @@ class ChainDialog(QDialog):
     @staticmethod
     def _row(fx: ChainFx, check: ChainCheck) -> QListWidgetItem:
         text = f"{fx.label}  ·  {fx.kind}"
+        if fx.alias:
+            text = f"{fx.alias}  ·  {text}"
         if not fx.enabled:
             text += "  ·  en bypass"
         if check.status == MISSING:

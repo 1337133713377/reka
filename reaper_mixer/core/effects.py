@@ -141,6 +141,7 @@ class EffectsHost(QObject):
     has_audio_device = False              # carte son lisible (REAPER)
     has_spectrum = False                  # analyseur de spectre des strips (moteur REKA)
     can_share_chain = False               # effets d'une strip enregistrables dans un fichier .rekafx
+    can_label_fx = False                  # surnom et couleur par plugin (core/fx_label.py)
     add_label = "+ Ajouter un effet"      # texte de l'emplacement libre au survol
     empty_hint = ""                       # texte d'une strip sans effet
 
@@ -236,6 +237,9 @@ class EffectsHost(QObject):
 
     def set_fx_enabled(self, strip: int, fx_index: int, enabled: bool) -> None:
         pass
+
+    def set_fx_label(self, strip: int, fx_index: int, alias: str, color: str) -> None:
+        """Surnom et couleur d'un plugin ("" : son vrai nom, la couleur habituelle)."""
 
     def set_chain_enabled(self, strip: int, enabled: bool) -> None:
         pass

@@ -33,6 +33,7 @@ from ui import pulse_style as style
 from ui import pulse_widgets as pw
 from ui import styles
 from ui.fader import Fader, format_db
+from ui.fx_pill import tint
 from ui.spectrum import SpectrumView
 from ui.strip_widget import VU_BAR_WIDTH, VU_GAP, FxSection
 from ui.vu_meter import ClipLed, VuMeter
@@ -297,6 +298,7 @@ class StripRow(QFrame):
             self.fx.bypassRequested.connect(lambda k, on: ctl.fx_bypass(index, k, on))
             self.fx.removeRequested.connect(lambda k: ctl.fx_remove(index, k))
             self.fx.measureRequested.connect(lambda k: ctl.fx_measure(index, k))
+            self.fx.labelRequested.connect(lambda k: ctl.fx_label(index, k))
             self.fx.moveRequested.connect(lambda strip, k, gap, copy: ctl.fx_move(strip, k, index, gap, copy))
             self.fx.chainSaveRequested.connect(lambda: ctl.fx_save_chain(index))
             self.fx.chainLoadRequested.connect(lambda: ctl.fx_load_chain(index))
@@ -868,11 +870,18 @@ class EffectsPanel(QWidget):
         if not rows:
             layout.addWidget(make_label("— aucun plugin —", dim=True))
         for row in visible:
-            button = QPushButton(row.text)
+            button = QPushButton(row.text.replace("&", "&&"))      # « & » : pas un raccourci clavier
             button.setProperty("kind", "fxrow")
             button.setProperty("off", not row.enabled)
             button.setEnabled(self._reaper_ok)
-            button.setToolTip("Clic : ouvrir ou fermer la fenêtre du plugin · clic droit : options")
+            button.setToolTip((f"{row.title}\n" if row.alias else "")
+                              + "Clic : ouvrir ou fermer la fenêtre du plugin · clic droit : options")
+            if row.color:                         # même teinte que sa pill sur la console
+                button.setStyleSheet(
+                    'QPushButton[kind="fxrow"] {'
+                    f" background: {styles.mix(styles.PILL_BG, row.color, tint(row.enabled))};"
+                    f" border-color: {styles.mix(styles.PILL_BORDER, row.color, 0.55)}; }}"
+                    f'QPushButton[kind="fxrow"]:hover {{ border-color: {row.color}; }}')
             button.clicked.connect(lambda _checked=False, i=index, k=row.index: self._ctl.fx_open(i, k))
             button.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
             button.customContextMenuRequested.connect(

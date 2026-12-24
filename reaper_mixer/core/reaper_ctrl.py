@@ -24,6 +24,9 @@ Chaîne d'effets à partager : le pont écrit les effets d'une strip dans
 chain.txt (request_chain), et charge ceux qu'on lui dépose dans un fichier
 load_*.txt (load_chain) ; voir core/reaper_chain.py pour leur format.
 
+Surnom et couleur d'un plugin (core/fx_label.py) : le pont les range dans le
+projet REAPER, sous l'identifiant du plugin, et les renvoie avec l'état.
+
 Strips ↔ pistes : la piste d'une strip est la première piste REAPER dont
 l'entrée commence sur le premier canal d'insert Voicemeeter de la strip. Ça
 marche avec n'importe quel projet de l'utilisateur, sans toucher à son câblage.
@@ -46,6 +49,7 @@ from PySide6.QtCore import QObject
 from core import config
 from core.chain_file import ChainReply
 from core.effects import HOST_REAPER, EffectsHost, parse_spectrum, samples_to_ms
+from core.fx_label import pack_label, unpack_label
 from core.voicemeeter_ctrl import strip_channels
 
 log = logging.getLogger(__name__)
@@ -65,6 +69,8 @@ CHAIN_TIMEOUT_S = 8.0        # effets d'une strip demandés à REAPER (chaîne �
 SAVE_TIMEOUT_S = 4.0
 ACTION_PREFERENCES = 40016   # « Options: Preferences… »
 
+MISSING_SUFFIX = " (introuvable)"     # plugin absent de ce PC (moteur REKA)
+
 _PREFIX = re.compile(r"^(VST3i?|VSTi?|CLAPi?|JS|AUi?|DXi?|LV2i?|VST2i?)\s*:\s*", re.IGNORECASE)
 
 
@@ -79,10 +85,20 @@ class FxInfo:
     enabled: bool
     open: bool
     latency: int = -1  # latence du plugin (PDC) en échantillons, -1 = inconnue
+    alias: str = ""    # surnom choisi (core/fx_label.py), "" = aucun
+    color: str = ""    # couleur choisie (« #rrggbb »), "" = celle des plugins
 
     @property
     def display_name(self) -> str:
+        """Vrai nom du plugin."""
         return display_fx_name(self.name)
+
+    @property
+    def label(self) -> str:
+        """Ce qui s'affiche : le surnom s'il y en a un, sinon le nom du plugin."""
+        if not self.alias:
+            return self.display_name
+        return self.alias + (MISSING_SUFFIX if self.name.endswith(MISSING_SUFFIX) else "")
 
 
 @dataclass(frozen=True)
@@ -204,9 +220,10 @@ def parse_state(text: str) -> _BridgeState | None:
                 track_rows.append(row)
             elif key == "FX" and len(fields) >= 5:
                 pdc = int(float(fields[5])) if len(fields) >= 6 and fields[5] else -1
+                alias, color = unpack_label(fields[6] if len(fields) >= 7 else "")
                 fx_by_track.setdefault(int(fields[0]), []).append(
                     FxInfo(name=fields[2], enabled=fields[3] == "1", open=fields[4] == "1",
-                           latency=pdc))
+                           latency=pdc, alias=alias, color=color))
             elif key == "LATENCY" and len(fields) >= 2:
                 state.latency = (int(float(fields[0])), int(float(fields[1])))
             elif key == "ERR" and len(fields) >= 2:
@@ -246,6 +263,7 @@ class ReaperController(EffectsHost):
     has_audio_device = True
     has_spectrum = True                   # effet JSFX « REKA Spectrum » sur chaque piste
     can_share_chain = True
+    can_label_fx = True
 
     def __init__(self, cfg: dict, parent: QObject | None = None) -> None:
         super().__init__(cfg, parent)
@@ -445,6 +463,9 @@ class ReaperController(EffectsHost):
     def set_fx_enabled(self, strip: int, fx_index: int, enabled: bool) -> None:
         self._send("fx_enabled", self._channels[strip], fx_index, int(enabled))
 
+    def set_fx_label(self, strip: int, fx_index: int, alias: str, color: str) -> None:
+        self._send("label_fx", self._channels[strip], fx_index, pack_label(alias, color))
+
     def set_chain_enabled(self, strip: int, enabled: bool) -> None:
         self._send("chain_enabled", self._channels[strip], int(enabled))
 
@@ -501,14 +522,16 @@ class ReaperController(EffectsHost):
             for own_blocks, group in groupby(effects, key=lambda fx: bool(fx.reaper)):
                 group = list(group)
                 if own_blocks:
+                    labels = [pack_label(fx.alias, fx.color) for fx in group]
                     self._send("load_chain", channel, name, create,
-                               self._drop_file(build_fxchain(group)))
+                               self._drop_file(build_fxchain(group)), *(labels if any(labels) else ()))
                     continue
                 for fx in group:
                     settings = vst_chunk(fx)
                     self._send("add_fx", channel, name, create,
                                installed_name(fx, self._installed_fx or []) or fx.name,
-                               int(fx.enabled), self._drop_file(settings) if settings else "")
+                               int(fx.enabled), self._drop_file(settings) if settings else "",
+                               pack_label(fx.alias, fx.color))
         except OSError as exc:
             self.command_failed.emit(f"Chaîne d'effets non chargée : {exc}")
             return

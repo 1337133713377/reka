@@ -17,6 +17,14 @@ local installed = {
   { "JS: REKA Spectrum", "REKA/reka_spectrum.jsfx" },   -- analyseur de REKA
 }
 local gmem, gmem_name = {}, nil
+local extstate = {}             -- données rangées dans le projet : section, clé, valeur
+local last_guid = 0
+
+-- Identifiant d'un effet : comme REAPER, neuf pour un effet ajouté ou copié, gardé s'il est déplacé
+local function new_guid()
+  last_guid = last_guid + 1
+  return string.format("{%08X-0000-4000-8000-0123456789AB}", last_guid)
+end
 
 local function new_track(rec_input, hw_dst)
   local tr = { name = "", fx = {}, sends = {},
@@ -57,7 +65,8 @@ function reaper.TrackFX_AddByName(tr, name)
     if p[1] == name or "JS:" .. p[2] == name then
       -- ReaLimit : 2,5 ms d'anticipation à 48 kHz (120 échantillons)
       local pdc = name:find("ReaLimit") and 120 or 0
-      tr.fx[#tr.fx + 1] = { name = p[1], enabled = true, open = false, pdc = pdc, params = {} }
+      tr.fx[#tr.fx + 1] = { name = p[1], enabled = true, open = false, pdc = pdc, params = {},
+                            guid = new_guid() }
       return #tr.fx - 1
     end
   end
@@ -72,9 +81,19 @@ function reaper.TrackFX_CopyToTrack(src, from, dst, to, is_move)
     table.remove(src.fx, from + 1)
   else
     fx = { name = fx.name, enabled = fx.enabled, open = false, pdc = fx.pdc, params = {},
-           data = fx.data, extra = fx.extra }
+           data = fx.data, extra = fx.extra, guid = new_guid() }
   end
   table.insert(dst.fx, math.min(to, #dst.fx) + 1, fx)
+end
+function reaper.TrackFX_GetFXGUID(tr, i) return tr.fx[i + 1] and tr.fx[i + 1].guid end
+function reaper.SetProjExtState(_, section, key, value)
+  extstate[section] = extstate[section] or {}
+  extstate[section][key] = value ~= "" and value or nil
+  return #value
+end
+function reaper.GetProjExtState(_, section, key)
+  local value = (extstate[section] or {})[key] or ""
+  return value ~= "" and 1 or 0, value
 end
 function reaper.TrackFX_SetEnabled(tr, i, e) tr.fx[i + 1].enabled = e end
 function reaper.TrackFX_SetParam(tr, i, p, v) tr.fx[i + 1].params[p] = v; return true end
@@ -110,6 +129,7 @@ function reaper.GetTrackStateChunk(tr)
       out[#out + 1] = "    >"
       for _, line in ipairs(fx.extra or {}) do out[#out + 1] = "    " .. line end
       out[#out + 1] = "    FLOATPOS 0 0 0 0"
+      out[#out + 1] = "    FXID " .. fx.guid
       out[#out + 1] = "    WAK 0 0"
     end
     out[#out + 1] = "  >"
@@ -130,13 +150,16 @@ function reaper.SetTrackStateChunk(tr, chunk)
         for _, p in ipairs(installed) do
           if p[1] == name or p[2] == name then name = p[1] end
         end
-        fx = { name = name, enabled = enabled, open = false, pdc = 0, params = {}, data = {}, extra = {} }
+        fx = { name = name, enabled = enabled, open = false, pdc = 0, params = {}, data = {}, extra = {},
+               guid = new_guid() }
         tr.fx[#tr.fx + 1] = fx
       end
     elseif line == ">" then
       depth = depth - 1
     elseif depth == 2 and line:find("^BYPASS ") then
       enabled = line:find("^BYPASS 0") ~= nil
+    elseif depth == 2 and fx and line:find("^FXID ") then
+      fx.guid = line:sub(6)
     elseif depth == 2 and fx and line:find("^WET ") then
       fx.extra[#fx.extra + 1] = line
     elseif depth == 3 and fx then
@@ -152,6 +175,7 @@ function reaper.Main_openProject(name)
   assert(name:sub(1, 9) == "noprompt:", "ouverture sans « noprompt: »")
   opened = name:sub(10)
   project = opened
+  extstate = {}
   tracks = { new_track(1024, 0) }   -- autre projet : une seule piste, stéréo 1/2
 end
 function reaper.IsProjectDirty() return 0 end
@@ -203,6 +227,9 @@ local function summary()
     for _, fx in ipairs(tr.fx) do chain[#chain + 1] = fx.name:gsub("%s", "_") end
     parts[#parts + 1] = string.format("fx%d=%s", i, table.concat(chain, ","))
   end
+  local labels = 0
+  for _ in pairs(extstate.REKA_FX or {}) do labels = labels + 1 end
+  parts[#parts + 1] = "labels=" .. labels
   -- Fichier à part, puis renommé : le test ne le lit jamais à moitié écrit
   local path = os.getenv("REKA_IPC") .. "/fake_summary.txt"
   local out = io.open(path .. ".tmp", "w")

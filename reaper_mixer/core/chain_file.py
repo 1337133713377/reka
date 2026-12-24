@@ -16,6 +16,8 @@ celui de reka-host) et, s'il vient de REAPER, son bloc de projet tel quel
 sont pas dans le fichier : ils doivent être installés sur le PC qui le charge.
 Ceux qui manquent sont signalés avant le chargement (EffectsHost.check_chain).
 
+Le surnom et la couleur d'un effet (core/fx_label.py) partent avec lui.
+
 Aucun chemin n'est écrit : seul le nom de fichier de chaque plugin part avec la
 chaîne. À la lecture, rien n'est cru sur parole : tailles limitées, types
 vérifiés, blocs REAPER contrôlés (core/reaper_chain.py).
@@ -37,6 +39,7 @@ from typing import Any, Iterable
 
 from core import config
 from core.effects import HOSTS
+from core.fx_label import clean_alias, clean_color, label_fields
 
 log = logging.getLogger(__name__)
 
@@ -74,6 +77,8 @@ class ChainFx:
     enabled: bool = True
     state: str = ""                      # réglages au format de reka-host, en base64
     reaper: tuple[str, ...] = ()         # bloc du projet REAPER, contrôlé
+    alias: str = ""                      # surnom et couleur (core/fx_label.py), "" = aucun
+    color: str = ""
 
     @property
     def label(self) -> str:
@@ -89,7 +94,7 @@ class ChainFx:
     def to_json(self) -> dict:
         data: dict[str, Any] = {"kind": self.kind, "name": self.name, "vendor": self.vendor,
                                 "file": self.file, "uid": self.uid, "enabled": self.enabled,
-                                "state": self.state}
+                                "state": self.state, **label_fields(self.alias, self.color)}
         if self.reaper:
             data["reaper"] = list(self.reaper)
         return data
@@ -184,7 +189,8 @@ def clean_fx(value: Any) -> ChainFx | None:
     return ChainFx(kind=kind, name=name, vendor=_text(value.get("vendor")),
                    file=file_name(value.get("file")), uid=_text(value.get("uid"), 128),
                    enabled=value.get("enabled") is not False, state=clean_state(value.get("state")),
-                   reaper=clean_block(block, kind) if isinstance(block, list) else ())
+                   reaper=clean_block(block, kind) if isinstance(block, list) else (),
+                   alias=clean_alias(value.get("alias")), color=clean_color(value.get("color")))
 
 
 def clean_name(name: str, default: str = "Chaîne d'effets") -> str:

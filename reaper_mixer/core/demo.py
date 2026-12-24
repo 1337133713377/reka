@@ -20,6 +20,7 @@ from core.chain_file import ChainReply
 from core.effects import (HOST_REAPER, SPECTRUM_BANDS, SPECTRUM_FLOOR_DB, EffectsHost,
                           samples_to_ms)
 from core.engine_load import EngineLoad
+from core.fx_label import clean_alias, clean_color
 from core.reaper_chain import check_effects, display_name, split_effects
 from core.reaper_ctrl import AudioDevice, FxInfo, TrackInfo, track_latency_samples
 from core.voicemeeter_ctrl import (DEFAULT_ROUTING, SILENCE_DB, AudioEndpoint, DeviceReport,
@@ -293,6 +294,7 @@ class DemoReaper(EffectsHost):
     has_audio_device = True
     has_spectrum = True                   # démo : spectres simulés
     can_share_chain = True
+    can_label_fx = True
     # Attributs simples (et non les propriétés de EffectsHost) : modifiables en démo
     device = None
     is_connected = True
@@ -398,6 +400,11 @@ class DemoReaper(EffectsHost):
         fx[fx_index] = replace(fx[fx_index], enabled=enabled)
         self._set(strip, fx=tuple(fx))
 
+    def set_fx_label(self, strip: int, fx_index: int, alias: str, color: str) -> None:
+        fx = list(self._tracks[strip].fx)
+        fx[fx_index] = replace(fx[fx_index], alias=clean_alias(alias), color=clean_color(color))
+        self._set(strip, fx=tuple(fx))
+
     def set_chain_enabled(self, strip: int, enabled: bool) -> None:
         self._set(strip, fx_enabled=enabled)
 
@@ -412,6 +419,8 @@ class DemoReaper(EffectsHost):
         for fx in self._tracks[strip].fx:
             lines += [f"BYPASS {0 if fx.enabled else 1} 0 0", f'<VST "{fx.name}" "" 0 "" 0 ""', ">"]
         effects, notes = split_effects("\n".join([*lines, ">"]))
+        effects = [replace(effect, alias=fx.alias, color=fx.color)
+                   for effect, fx in zip(effects, self._tracks[strip].fx)]
         self._reply_chain(ChainReply(f"demo{strip}", strip, tuple(effects), tuple(notes)))
         return f"demo{strip}"
 
@@ -420,7 +429,7 @@ class DemoReaper(EffectsHost):
 
     def load_chain(self, strip: int, effects: list, replace: bool = False) -> None:
         added = tuple(FxInfo(display_name(fx.reaper) or fx.name, fx.enabled, False,
-                             _demo_latency(fx.name)) for fx in effects)
+                             _demo_latency(fx.name), fx.alias, fx.color) for fx in effects)
         self._set(strip, fx=added if replace else self._tracks[strip].fx + added)
 
     def save_project(self) -> None:

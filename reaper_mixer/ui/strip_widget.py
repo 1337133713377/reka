@@ -249,6 +249,7 @@ class FxList(QWidget):
     bypassRequested = Signal(int, bool)
     removeRequested = Signal(int)
     measureRequested = Signal(int)
+    labelRequested = Signal(int)                  # surnom et couleur du plugin
     moveRequested = Signal(int, int, int, bool)   # strip et index d'origine, place d'insertion, copie
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -259,6 +260,7 @@ class FxList(QWidget):
         self._enabled = True
         self._movable = False
         self._measurable = False
+        self._labelable = False
         self._add_label = "+ Ajouter un effet"
         self._hint = ""
         self.color_scope: int | None = None     # canal (couleur des pills)
@@ -270,11 +272,11 @@ class FxList(QWidget):
         self._drop_marker.hide()
         self._resize_for(0)
 
-    def set_abilities(self, movable: bool, measurable: bool) -> None:
-        """Plugins déplaçables à la souris / charge CPU mesurable (selon le moteur)."""
-        self._movable, self._measurable = movable, measurable
+    def set_abilities(self, movable: bool, measurable: bool, labelable: bool = False) -> None:
+        """Plugins déplaçables à la souris / charge CPU mesurable / surnom et couleur (selon le moteur)."""
+        self._movable, self._measurable, self._labelable = movable, measurable, labelable
         for pill in self._pills:
-            pill.set_abilities(movable, measurable)
+            pill.set_abilities(movable, measurable, labelable)
 
     def set_costs(self, costs: list[str]) -> None:
         """Charge mesurée de chaque plugin (texte, vide si non mesurée)."""
@@ -294,22 +296,23 @@ class FxList(QWidget):
         for pill, ms in zip(self._pills, latencies):
             pill.set_latency(ms)
 
-    def set_effects(self, effects: list[tuple[str, bool, bool]]) -> None:
-        """effects = [(nom affiché, actif, interface ouverte), …]"""
+    def set_effects(self, effects: list[tuple[str, bool, bool, str, str]]) -> None:
+        """effects = [(vrai nom, actif, interface ouverte, surnom, couleur), …]"""
         while len(self._pills) > len(effects):
             self._pills.pop().deleteLater()
-        for index, (name, enabled, is_open) in enumerate(effects):
+        for index, (name, enabled, is_open, alias, color) in enumerate(effects):
             if index < len(self._pills):
-                self._pills[index].set_info(name, enabled, is_open)
+                self._pills[index].set_info(name, enabled, is_open, alias, color)
                 continue
-            pill = FxPill(name, enabled, is_open, self)
+            pill = FxPill(name, enabled, is_open, self, alias, color)
             pill.color_scope = self.color_scope
             pill.strip, pill.index = self.strip_index, index
-            pill.set_abilities(self._movable, self._measurable)
+            pill.set_abilities(self._movable, self._measurable, self._labelable)
             pill.clicked.connect(lambda i=index: self.openRequested.emit(i))
             pill.bypassRequested.connect(lambda on, i=index: self.bypassRequested.emit(i, on))
             pill.removeRequested.connect(lambda i=index: self.removeRequested.emit(i))
             pill.measureRequested.connect(lambda i=index: self.measureRequested.emit(i))
+            pill.labelRequested.connect(lambda i=index: self.labelRequested.emit(i))
             pill.show()
             self._pills.append(pill)
         self._resize_for(len(effects))
@@ -449,6 +452,7 @@ class FxSection(QFrame):
     bypassRequested = Signal(int, bool)
     removeRequested = Signal(int)
     measureRequested = Signal(int)
+    labelRequested = Signal(int)
     moveRequested = Signal(int, int, int, bool)   # strip et plugin d'origine, place d'insertion, copie
     chainSaveRequested = Signal()                 # effets de la strip → fichier à partager
     chainLoadRequested = Signal()                 # … et l'inverse
@@ -506,6 +510,7 @@ class FxSection(QFrame):
         self.fx_list.bypassRequested.connect(self.bypassRequested)
         self.fx_list.removeRequested.connect(self.removeRequested)
         self.fx_list.measureRequested.connect(self.measureRequested)
+        self.fx_list.labelRequested.connect(self.labelRequested)
         self.fx_list.moveRequested.connect(self.moveRequested)
         self.scroll = QScrollArea()
         self.scroll.setObjectName("fxScroll")
@@ -535,7 +540,8 @@ class FxSection(QFrame):
             self.badge.setToolTip("Aucune piste REAPER pour cette strip : "
                                   "ajoute un effet pour en créer une.")
             return
-        self.fx_list.set_effects([(fx.display_name, fx.enabled, fx.open) for fx in track.fx])
+        self.fx_list.set_effects([(fx.display_name, fx.enabled, fx.open, fx.alias and fx.label, fx.color)
+                                  for fx in track.fx])
         if self.badge.isChecked() != track.fx_enabled:
             self.badge.blockSignals(True)
             self.badge.setChecked(track.fx_enabled)
@@ -561,8 +567,9 @@ class FxSection(QFrame):
         self.fx_list.set_texts(add_label, hint)
         self.badge.set_tooltips(chain_on_tip, chain_off_tip)
 
-    def set_fx_abilities(self, movable: bool, measurable: bool, shareable: bool = False) -> None:
-        self.fx_list.set_abilities(movable, measurable)
+    def set_fx_abilities(self, movable: bool, measurable: bool, shareable: bool = False,
+                         labelable: bool = False) -> None:
+        self.fx_list.set_abilities(movable, measurable, labelable)
         self._can_share = shareable
         self.chain_button.setVisible(shareable)
 
@@ -593,6 +600,12 @@ class FxSection(QFrame):
     def fx_name(self, fx_index: int) -> str:
         if self._track is not None and 0 <= fx_index < len(self._track.fx):
             return self._track.fx[fx_index].display_name
+        return ""
+
+    def fx_label(self, fx_index: int) -> str:
+        """Nom affiché d'un plugin : son surnom s'il en a un."""
+        if self._track is not None and 0 <= fx_index < len(self._track.fx):
+            return self._track.fx[fx_index].label
         return ""
 
     def set_fx_hint(self, hint: str) -> None:
@@ -630,6 +643,7 @@ class StripWidget(QFrame):
     fxBypassRequested = Signal(int, int, bool)
     fxRemoveRequested = Signal(int, int)
     fxMeasureRequested = Signal(int, int)
+    fxLabelRequested = Signal(int, int)
     fxMoveRequested = Signal(int, int, int, int, bool)   # strip et index d'origine, strip et place d'arrivée, copie
     chainSaveRequested = Signal(int)
     chainLoadRequested = Signal(int)
@@ -725,6 +739,7 @@ class StripWidget(QFrame):
         section.bypassRequested.connect(lambda i, on: self.fxBypassRequested.emit(self.index, i, on))
         section.removeRequested.connect(lambda i: self.fxRemoveRequested.emit(self.index, i))
         section.measureRequested.connect(lambda i: self.fxMeasureRequested.emit(self.index, i))
+        section.labelRequested.connect(lambda i: self.fxLabelRequested.emit(self.index, i))
         section.chainSaveRequested.connect(lambda: self.chainSaveRequested.emit(self.index))
         section.chainLoadRequested.connect(lambda: self.chainLoadRequested.emit(self.index))
         section.moveRequested.connect(
@@ -946,8 +961,9 @@ class StripWidget(QFrame):
                           chain_on_tip: str, chain_off_tip: str) -> None:
         self.fx_section.configure_effects(add_label, hint, manages_fx, chain_on_tip, chain_off_tip)
 
-    def set_fx_abilities(self, movable: bool, measurable: bool, shareable: bool = False) -> None:
-        self.fx_section.set_fx_abilities(movable, measurable, shareable)
+    def set_fx_abilities(self, movable: bool, measurable: bool, shareable: bool = False,
+                         labelable: bool = False) -> None:
+        self.fx_section.set_fx_abilities(movable, measurable, shareable, labelable)
 
     def set_fx_costs(self, costs: list[str]) -> None:
         self.fx_section.set_fx_costs(costs)
@@ -963,6 +979,9 @@ class StripWidget(QFrame):
 
     def fx_name(self, fx_index: int) -> str:
         return self.fx_section.fx_name(fx_index)
+
+    def fx_label(self, fx_index: int) -> str:
+        return self.fx_section.fx_label(fx_index)
 
     def set_route_name(self, route: int, name: str) -> None:
         self.routing_section.set_name(route, name)

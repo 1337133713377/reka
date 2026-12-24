@@ -22,10 +22,12 @@ from __future__ import annotations
 import base64
 import re
 import struct
+from dataclasses import replace
 from typing import Any, Iterable
 
 from core.chain_file import (MAX_FX, MISSING, PRESENT, UNKNOWN, VST2, VST3, ChainCheck, ChainFx,
                              file_key, file_name)
+from core.fx_label import unpack_label
 from core.rpp_import import Node, parse_vst, split_display_name, tokenize
 
 ANALYZER_MARKS = ("reka_spectrum", "REKA Spectrum")
@@ -137,9 +139,19 @@ def _effect(block: list[str], enabled: bool) -> ChainFx | None:
 
 
 def split_effects(text: str) -> tuple[list[ChainFx], list[str]]:
-    """Effets d'un bloc <FXCHAIN>, dans l'ordre, et ce qui n'a pas été repris."""
+    """Effets d'un bloc <FXCHAIN>, dans l'ordre, et ce qui n'a pas été repris.
+
+    Le pont écrit avant le bloc une ligne « FXLABEL {identifiant} étiquette » par
+    effet qui a un surnom ou une couleur (core/fx_label.py) ; l'identifiant est
+    celui que REAPER donne à l'effet (ligne FXID, après son bloc)."""
     lines = [line.strip() for line in text.splitlines() if line.strip()]
+    labels: dict[str, tuple[str, str]] = {}
+    while lines and lines[0].startswith("FXLABEL "):
+        fields = lines.pop(0).split()
+        if len(fields) == 3:
+            labels[fields[1].upper()] = unpack_label(fields[2])
     found: list[tuple[list[str], bool]] = []
+    idents: list[str] = []                     # identifiant de chaque effet de `found`
     notes: list[str] = []
     enclosing: list[bool] = []                 # conteneurs ouverts : actifs ou en bypass
     current: list[str] | None = None           # effet auquel se rapportent les lignes suivantes
@@ -166,6 +178,7 @@ def split_effects(text: str) -> tuple[list[ChainFx], list[str]]:
                 if not any(mark in block[0] for mark in ANALYZER_MARKS):
                     current = block
                     found.append((block, enabled and all(enclosing)))
+                    idents.append("")
                 enabled = True
             elif name in JS_DATA and current is not None:
                 current.extend(block)
@@ -180,16 +193,20 @@ def split_effects(text: str) -> tuple[list[ChainFx], list[str]]:
             flags = line.split()
             enabled = not (flags[1:2] == ["1"] or flags[2:3] == ["1"])     # bypass, ou hors ligne
             current = None
+        elif current is not None and line.startswith("FXID "):
+            idents[-1] = line[5:].strip().upper()
         elif current is not None and _extra_line(line):
             current.append(line)
         i += 1
 
     effects: list[ChainFx] = []
     lost: list[str] = []
-    for block, on in found:
+    for (block, on), ident in zip(found, idents):
         fx = _effect(block, on)
         if fx is None:
             continue
+        if ident in labels:
+            fx = replace(fx, alias=labels[ident][0], color=labels[ident][1])
         if not fx.reaper and not fx.state:
             lost.append(fx.name)
         effects.append(fx)

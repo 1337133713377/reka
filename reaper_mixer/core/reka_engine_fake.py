@@ -117,7 +117,8 @@ class FakeEngine:
         return {"format": str(ref.get("format", "VST3")).upper(), "path": path,
                 "uid": str(ref.get("uid", "")), "name": name, "vendor": "Démo",
                 "enabled": enabled, "state": state, "open": False,
-                "missing": path in self.missing_paths}
+                "missing": path in self.missing_paths,
+                "alias": str(ref.get("alias", "")), "color": str(ref.get("color", ""))}
 
     def _strip(self, index) -> dict | None:
         if isinstance(index, int) and 0 <= index < len(self.strips):
@@ -182,6 +183,11 @@ class FakeEngine:
             index = message.get("index")
             if strip is not None and isinstance(index, int) and 0 <= index < len(strip["fx"]):
                 strip["fx"][index]["enabled"] = bool(message.get("enabled"))
+        elif cmd == "fx_label":
+            strip = self._strip(message.get("strip"))
+            index = message.get("index")
+            if strip is not None and isinstance(index, int) and 0 <= index < len(strip["fx"]):
+                strip["fx"][index].update(alias=message.get("alias", ""), color=message.get("color", ""))
         elif cmd == "chain_enabled":
             strip = self._strip(message.get("strip"))
             if strip is not None:
@@ -215,7 +221,7 @@ class FakeEngine:
         return {"format": 1, "strips": [
             {"enabled": s["enabled"],
              "fx": [{k: fx[k] for k in ("format", "path", "uid", "name", "vendor", "enabled",
-                                         "state")} for fx in s["fx"]]}
+                                         "state", "alias", "color")} for fx in s["fx"]]}
             for s in self.strips]}
 
     def send_state(self) -> None:
@@ -229,6 +235,7 @@ class FakeEngine:
                                  "fx": [{"name": fx["name"], "format": fx["format"],
                                          "enabled": fx["enabled"], "open": fx["open"],
                                          "missing": fx["missing"],
+                                         "alias": fx["alias"], "color": fx["color"],
                                          "latency": 0 if fx["missing"] else self.latency}
                                         for fx in s["fx"]]}
                                 for s in self.strips]})

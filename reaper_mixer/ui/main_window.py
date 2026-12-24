@@ -52,6 +52,7 @@ from ui import decor, interfaces, styles
 from ui.app_mixer import AppMixerPopup
 from ui.chain_share import ChainSharing
 from ui.cover_theme import CoverTheme
+from ui.fx_label_dialog import FxLabelDialog
 from ui.fx_pill import format_cost
 from ui.master_widget import MasterWidget
 from ui.project_dialog import ProjectDialog
@@ -423,6 +424,7 @@ class MainWindow(QMainWindow):
         strip.fxRemoveRequested.connect(self._remove_effect)
         strip.fxMoveRequested.connect(self.move_effect)
         strip.fxMeasureRequested.connect(self.measure_effect)
+        strip.fxLabelRequested.connect(self.label_effect)
         strip.chainSaveRequested.connect(self.save_chain)
         strip.chainLoadRequested.connect(self.load_chain)
 
@@ -500,7 +502,8 @@ class MainWindow(QMainWindow):
                                   *self._chain_tooltips())
         measurable = load is not None and load.can_measure and reaper.manages_fx
         section.set_fx_abilities(bool(getattr(reaper, "can_move_fx", False)), measurable,
-                                 bool(getattr(reaper, "can_share_chain", False)))
+                                 bool(getattr(reaper, "can_share_chain", False)),
+                                 bool(getattr(reaper, "can_label_fx", False)))
 
     def _sync_fx(self, index: int, section) -> None:
         """Plugins, moteur joignable et latence d'une zone d'effets, d'après la piste de la strip."""
@@ -949,7 +952,7 @@ class MainWindow(QMainWindow):
             return
         if not (0 <= src_strip < len(self.strips) and 0 <= dst_strip < len(self.strips)):
             return
-        name = self.strips[src_strip].fx_name(src_fx)
+        name = self.strips[src_strip].fx_label(src_fx)
         if not name:
             return                  # la chaîne a changé pendant le glisser
         target = gap
@@ -964,6 +967,26 @@ class MainWindow(QMainWindow):
             self.toast.show_message(
                 f"« {name} » {'copié' if copy else 'déplacé'} sur "
                 f"« {self.strips[dst_strip].strip_name()} », avec ses réglages.")
+
+    def label_effect(self, index: int, fx_index: int) -> None:
+        """Surnom et couleur d'un plugin : ils ne changent que ce qu'on voit dans REKA."""
+        host = self._reaper
+        track = self._tracks[index] if 0 <= index < len(self._tracks) else None
+        if not getattr(host, "can_label_fx", False) or track is None or not 0 <= fx_index < len(track.fx):
+            return
+        fx = track.fx[fx_index]
+        dialog = FxLabelDialog(fx.display_name, fx.alias, fx.color, self, fx.enabled, index)
+        accepted = bool(dialog.exec())
+        alias, color = dialog.alias, dialog.color
+        delete_now(dialog)
+        if not accepted or (alias, color) == (fx.alias, fx.color):
+            return
+        current = self._tracks[index] if index < len(self._tracks) else None
+        now = current.fx[fx_index] if current is not None and fx_index < len(current.fx) else None
+        if now is None or (now.name, now.alias, now.color) != (fx.name, fx.alias, fx.color):
+            self.toast.show_message("La chaîne d'effets a changé entre-temps : surnom et couleur non enregistrés.")
+            return
+        host.set_fx_label(index, fx_index, alias, color)
 
     # --------------------------------------------- charge CPU / GPU des effets
     def _on_load(self, load) -> None:
@@ -1061,10 +1084,12 @@ class MainWindow(QMainWindow):
         return 100.0 * (end - start) / elapsed
 
     def _remove_effect(self, index: int, fx_index: int) -> None:
-        name = self.strips[index].fx_name(fx_index) or "cet effet"
+        name = self.strips[index].fx_name(fx_index)
+        label = self.strips[index].fx_label(fx_index)
+        shown = f"« {label} »" + (f" ({name})" if label != name else "") if name else "cet effet"
         answer = QMessageBox.question(
             self, "Supprimer l'effet",
-            f"Supprimer « {name} » de « {self.strips[index].strip_name()} » ?\n"
+            f"Supprimer {shown} de « {self.strips[index].strip_name()} » ?\n"
             "Ses réglages seront perdus.")
         if answer == QMessageBox.StandardButton.Yes:
             self._reaper.remove_fx(index, fx_index)

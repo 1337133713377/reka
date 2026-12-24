@@ -603,6 +603,17 @@ class FxRow:
     enabled: bool
     open: bool
     latency_ms: float | None = None
+    alias: str = ""                      # surnom et couleur choisis (core/fx_label.py)
+    color: str = ""
+
+    @property
+    def label(self) -> str:
+        return self.alias or self.name
+
+    @property
+    def title(self) -> str:
+        """« Ma voix claire — Pro-Q 4 » : le vrai nom reste visible à côté du surnom."""
+        return f"{self.alias} — {self.name}" if self.alias else self.name
 
     @property
     def tags(self) -> tuple[str, ...]:
@@ -618,7 +629,7 @@ class FxRow:
     @property
     def text(self) -> str:
         suffix = "".join(f"  [{tag}]" for tag in self.tags)
-        return f"{self.index + 1:>2}  {self.name}{suffix}"
+        return f"{self.index + 1:>2}  {self.label}{suffix}"
 
 
 def fx_rows(track: Any, latency: Callable[[int], float | None] | None = None) -> list[FxRow]:
@@ -630,13 +641,14 @@ def fx_rows(track: Any, latency: Callable[[int], float | None] | None = None) ->
         name = getattr(effect, "display_name", None) or getattr(effect, "name", "") or "?"
         rows.append(FxRow(index, str(name), bool(getattr(effect, "enabled", True)),
                           bool(getattr(effect, "open", False)),
-                          latency(index) if latency is not None else None))
+                          latency(index) if latency is not None else None,
+                          str(getattr(effect, "alias", "") or ""), str(getattr(effect, "color", "") or "")))
     return rows
 
 
 def fx_matches(query: str, strip_name: str, row: FxRow) -> bool:
     q = (query or "").strip().casefold()
-    return not q or q in row.name.casefold() or q in strip_name.casefold()
+    return not q or any(q in text.casefold() for text in (row.name, row.alias, strip_name))
 
 
 def fx_totals(tracks: Sequence[Any]) -> tuple[int, int]:
@@ -650,7 +662,8 @@ def fx_signature(tracks: Sequence[Any]) -> tuple:
     return tuple(
         None if track is None else (
             getattr(track, "name", ""), bool(getattr(track, "fx_enabled", True)),
-            tuple((getattr(e, "name", ""), bool(getattr(e, "enabled", True)), bool(getattr(e, "open", False)))
+            tuple((getattr(e, "name", ""), bool(getattr(e, "enabled", True)), bool(getattr(e, "open", False)),
+                   getattr(e, "alias", ""), getattr(e, "color", ""))
                   for e in (getattr(track, "fx", ()) or ())))
         for track in tracks)
 
