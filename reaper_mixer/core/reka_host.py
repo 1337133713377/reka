@@ -36,10 +36,12 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
 import json
 import logging
 import os
 import secrets
+import shutil
 import socket
 import subprocess
 import sys
@@ -56,6 +58,7 @@ from core.chain_file import (MISSING, PRESENT, UNSUPPORTED, ChainCheck, ChainFx,
                              file_key)
 from core.effects import HOST_REKA, EffectsHost, parse_spectrum, samples_to_ms
 from core.fx_label import clean_alias, clean_color, label_fields
+from core.launch import bundle_dir, external_launch
 from core.reaper_ctrl import MISSING_SUFFIX, FxInfo, TrackInfo
 from core.voicemeeter_ctrl import edition, input_channel, strip_map
 from core.vst_scanner import PluginInfo
@@ -304,6 +307,36 @@ def engine_executable(cfg: dict) -> Path | None:
     return bundled if bundled.is_file() else None
 
 
+def installed_engine(exe: Path) -> Path:
+    """Copie de l'hôte livré dans %APPDATA%/REKA/engine/<empreinte>, d'où il est lancé.
+
+    Dans REKA.exe, l'hôte livré est dans le dossier temporaire de l'exe : lancé
+    de là, lui (ou un programme ouvert par un plugin) empêcherait Windows de
+    supprimer ce dossier à la fermeture. En cas d'échec, l'hôte livré est utilisé."""
+    bundle = bundle_dir()
+    if bundle is None or bundle not in exe.parents:
+        return exe                 # développement, ou hôte choisi dans la config
+    try:
+        data = exe.read_bytes()
+        root = config.app_data_dir() / "engine"
+        target = root / hashlib.sha256(data).hexdigest()[:16] / exe.name
+        if not target.is_file() or target.read_bytes() != data:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            partial = target.with_name(f"{exe.name}.{secrets.token_hex(4)}.tmp")
+            try:
+                partial.write_bytes(data)
+                os.replace(partial, target)
+            finally:
+                partial.unlink(missing_ok=True)
+        for old in root.iterdir():          # versions précédentes
+            if old != target.parent:
+                shutil.rmtree(old, ignore_errors=True)
+        return target
+    except OSError as exc:
+        log.warning("Moteur REKA lancé depuis le dossier temporaire : %s", exc)
+        return exe
+
+
 class EngineProcess:
     """Interface minimale d'un hôte lancé (subprocess.Popen, ou faux hôte)."""
 
@@ -322,10 +355,13 @@ Launcher = Callable[[int, str], Any]
 def launch_executable(exe: Path, port: int, token: str, client: str = "REKA") -> subprocess.Popen:
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     log_file = config.app_data_dir() / "reka-host.log"
-    return subprocess.Popen([str(exe), "--port", str(port), "--token", token,
-                             "--client", client, "--log", str(log_file)],
-                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL, creationflags=flags, cwd=str(exe.parent))
+    exe = installed_engine(exe)
+    with external_launch():
+        return subprocess.Popen([str(exe), "--port", str(port), "--token", token,
+                                 "--client", client, "--log", str(log_file)],
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, creationflags=flags,
+                                cwd=str(exe.parent))
 
 
 # --------------------------------------------------------------------------- #
@@ -985,6 +1021,8 @@ class RekaHostController(EffectsHost):
                     time.sleep(0.05)
                 if process.poll() is None:
                     process.terminate()
+                    if hasattr(process, "wait"):      # fermé pour de bon avant REKA
+                        process.wait(timeout=2.0)
         except Exception as exc:
             log.debug("Arrêt du moteur REKA : %s", exc)
 

@@ -65,11 +65,26 @@ jobs:
           name: reka-host
           path: reaper_mixer/engine/
 
+  bootloader:
+    name: Chargeur de l'exe (sans message à la fermeture)
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build (MSVC, 64 bits)
+        run: python .github/scripts/bootloader_silencieux.py bootloader
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bootloader
+          path: bootloader/runw.exe
+
   build-windows:
     name: Tests + build de l'exe (Windows)
-    needs: [tests-linux, reka-host]
+    needs: [tests-linux, reka-host, bootloader]
     # Le moteur intégré est optionnel : sans lui, REKA est construit quand même
-    if: ${{ !cancelled() && needs.tests-linux.result == 'success' }}
+    if: ${{ !cancelled() && needs.tests-linux.result == 'success' && needs.bootloader.result == 'success' }}
     runs-on: windows-latest
     outputs:              # lus par le job « annonce-discord »
       publie: ${{ steps.build-latest.outputs.publie }}
@@ -109,8 +124,17 @@ jobs:
           json.dump(info, open("build_info.json", "w", encoding="utf-8"), indent=2)
           print(info)
           PY
+      - name: Chargeur sans message à la fermeture (job bootloader)
+        uses: actions/download-artifact@v4
+        with:
+          name: bootloader
+          path: reaper_mixer/bootloader
       - name: Build PyInstaller
-        run: python -m PyInstaller --noconfirm --clean build.spec
+        run: |
+          target=$(python -c "import PyInstaller, pathlib; print((pathlib.Path(PyInstaller.__file__).parent / 'bootloader/Windows-64bit-intel').as_posix())")
+          test -f "$target/runw.exe"
+          cp bootloader/runw.exe "$target/runw.exe"
+          python -m PyInstaller --noconfirm --clean build.spec
       - name: Propriétés de l'exe (version, développeurs)
         shell: pwsh
         run: |
@@ -126,6 +150,8 @@ jobs:
           cat selftest/console.txt
           grep -q "RÉSULTAT : OK" selftest/console.txt
           ls -la dist selftest
+      - name: Fermeture de l'exe avec un dossier temporaire verrouillé
+        run: python ../.github/scripts/test_fermeture.py dist/REKA.exe
       - name: Description de la mise à jour (version.json)
         run: |
           python - <<'PY'

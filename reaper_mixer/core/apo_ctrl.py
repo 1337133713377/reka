@@ -45,6 +45,7 @@ from core.chain_file import (MISSING, PRESENT, UNSUPPORTED, VST2, ChainCheck, Ch
                              file_key, file_name)
 from core.effects import HOST_APO, EffectsHost
 from core.fx_label import clean_alias, clean_color, label_fields
+from core.launch import external_launch
 from core.reaper_ctrl import FxInfo, TrackInfo
 from core.voicemeeter_ctrl import edition, strip_map
 
@@ -584,7 +585,11 @@ class ApoController(EffectsHost):
     def show_app(self) -> None:
         """Ouvre l'éditeur d'Equalizer APO (réglage des plugins)."""
         editor = find_editor(self._config_dir)
-        if editor is None or not QProcess.startDetached(str(editor), [], str(editor.parent)):
+        started = False
+        if editor is not None:
+            with external_launch():
+                started = QProcess.startDetached(str(editor), [], str(editor.parent))
+        if not started:
             self.command_failed.emit("Éditeur d'Equalizer APO introuvable : ouvre-le depuis le "
                                      "menu Démarrer pour régler les plugins.")
 

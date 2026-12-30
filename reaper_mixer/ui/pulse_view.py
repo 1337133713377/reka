@@ -29,13 +29,14 @@ import logging
 from pathlib import Path
 
 from PySide6.QtCore import QPoint, QPointF, QTimer, QUrl, Qt
-from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPixmap
+from PySide6.QtGui import QColor, QPainter, QPixmap
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
                                QPushButton, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
 
 from core import config, wallpaper
 from core import pulse_model as pm
 from core.discord_rpc import live_mode
+from core.launch import open_url
 from core.voicemeeter_ctrl import MixerLevels, MixerParams
 from core.effects import HOST_NONE
 from core.process_manager import is_blank_project
@@ -643,7 +644,7 @@ class PulseView(QWidget):
 
     def open_data_folder(self) -> None:
         """Le dossier de REKA (config, fond d'écran, journaux), dans l'explorateur."""
-        QDesktopServices.openUrl(QUrl.fromLocalFile(str(config.app_data_dir())))
+        open_url(QUrl.fromLocalFile(str(config.app_data_dir())))
 
     def reset_window(self) -> None:
         self._w.reset_window_size()

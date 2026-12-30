@@ -593,6 +593,7 @@ reaper_mixer/
 │   ├── voicemeeter_ctrl.py faders, mutes, routing, envois, insert, VU (30 Hz)
 │   ├── reaper_ctrl.py      liaison avec le pont Lua (effets, pistes, projet, carte son)
 │   ├── reka_host.py        moteur intégré : lancement de reka-host.exe, protocole, chains.json
+│   ├── launch.py           programmes lancés hors du dossier temporaire de l'exe, ménage de ces dossiers
 │   ├── reka_engine_fake.py faux reka-host (démo, tests) : référence lisible du protocole
 │   ├── chain_file.py       chaîne d'effets d'une entrée : fichier .rekafx
 │   ├── reaper_chain.py     conversion entre cette chaîne et les blocs d'effets de REAPER

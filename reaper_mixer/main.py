@@ -43,9 +43,9 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import (QLockFile, QRectF, QThread, Qt, QtMsgType, QTimer, QUrl, Signal,
+from PySide6.QtCore import (QLockFile, QRectF, QThread, Qt, QtMsgType, QTimer, Signal,
                             qInstallMessageHandler)
-from PySide6.QtGui import QColor, QDesktopServices, QFontDatabase, QIcon, QPainter, QPixmap
+from PySide6.QtGui import QColor, QFontDatabase, QIcon, QPainter, QPixmap
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox, QSplashScreen
 
@@ -53,6 +53,7 @@ from core import config
 from core.app_volume import create_backend
 from core.cover_art import CoverFinder
 from core.discord_rpc import create_discord_backend
+from core.launch import clean_old_bundles_later, open_links_outside, open_url
 from core.media import create_media_backend
 from core.process_manager import (AppNotInstalledError, OtherEditionRunningError, ProcessManager,
                                   ProcessManagerError, StartupAborted,
@@ -453,6 +454,7 @@ class MixerApp:
         box.setInformativeText(
             f"S'il est déjà installé ailleurs, clique sur « Localiser… » "
             f"et sélectionne {exc.exe_name}.")
+        open_links_outside(box)
         # REAPER / FL Studio absent : un autre moteur d'effets peut convenir
         engines = None
         if exc.config_key in ("reaper", "flstudio"):
@@ -487,7 +489,7 @@ class MixerApp:
                     return False
                 continue
             if clicked is download:
-                QDesktopServices.openUrl(QUrl(exc.download_url))
+                open_url(exc.download_url)
                 continue  # la popup reste là le temps d'installer
             if clicked is locate:
                 path, _ = QFileDialog.getOpenFileName(
@@ -1037,6 +1039,7 @@ def main() -> int:
     # Après une mise à jour : l'ancien exe (encore verrouillé un instant) est supprimé
     if not cleanup_previous():
         QTimer.singleShot(OLD_EXE_RETRY_MS, cleanup_previous)
+    clean_old_bundles_later()        # dossiers temporaires laissés par d'anciennes sessions
 
     # Premier lancement (ou --setup) : édition de Voicemeeter et moteur d'effets
     if args.setup or not cfg.get("setup_done", False):

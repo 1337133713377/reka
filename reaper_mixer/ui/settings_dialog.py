@@ -26,7 +26,7 @@ import shutil
 from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QUrl, Signal
-from PySide6.QtGui import (QColor, QConicalGradient, QDesktopServices, QFont, QPainter, QPen,
+from PySide6.QtGui import (QColor, QConicalGradient, QFont, QPainter, QPen,
                            QPixmap)
 from PySide6.QtWidgets import (QAbstractButton, QApplication, QButtonGroup, QCheckBox,
                                QColorDialog, QDialog,
@@ -36,6 +36,7 @@ from PySide6.QtWidgets import (QAbstractButton, QApplication, QButtonGroup, QChe
                                QVBoxLayout, QWidget)
 
 from core import backup, config, discord_rpc, rpp_import
+from core.launch import open_links_outside, open_url
 from core.process_manager import is_blank_project
 from core.effects import HOST_APO, HOST_FLSTUDIO, HOST_REAPER, HOSTS, host_kind
 from core.voicemeeter_ctrl import EDITIONS, edition, strip_map
@@ -1392,7 +1393,7 @@ class SettingsDialog(QDialog):
         box.addWidget(about)
         box.addWidget(self._update_group())
         logs = QPushButton("Ouvrir le dossier des journaux")
-        logs.clicked.connect(lambda: QDesktopServices.openUrl(
+        logs.clicked.connect(lambda: open_url(
             QUrl.fromLocalFile(str(config.app_data_dir()))))
         row = QHBoxLayout()
         row.addStretch(1)
@@ -1595,6 +1596,7 @@ class SettingsDialog(QDialog):
         steps.setObjectName("hint")
         steps.setWordWrap(True)
         steps.setOpenExternalLinks(True)
+        open_links_outside(steps)
         box.addWidget(steps)
         box.addWidget(_hint("Le Client Secret reste sur ce PC : il n'est jamais exporté avec la config."))
         return group

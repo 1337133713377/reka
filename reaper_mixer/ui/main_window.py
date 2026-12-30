@@ -44,6 +44,7 @@ from core.discord_rpc import (TOKEN_KEYS, DiscordBackend, DiscordSettings, Disco
 from core.effects import HOST_APO, HOST_NONE, HOST_REAPER, HOST_REKA
 from core.engine_load import EngineLoadMonitor
 from core.game_mode import GameWatcher
+from core.launch import external_launch
 from core.media import MediaBackend, MediaInfo, NullMedia
 from core.process_manager import installed_voicemeeter_kinds, is_blank_project, reaper_project
 from core.updater import UpdateChecker, UpdateInfo
@@ -111,7 +112,8 @@ def launch_restart() -> bool:
     # se croirait un sous-processus de celle-ci et réutiliserait son dossier
     # temporaire, supprimé dès que cette instance se ferme.
     os.environ["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
-    result = QProcess.startDetached(program, args)
+    with external_launch():
+        result = QProcess.startDetached(program, args)
     # PySide6 renvoie (succès, pid) ; d'autres versions un simple booléen
     started = result[0] if isinstance(result, tuple) else bool(result)
     if not started:

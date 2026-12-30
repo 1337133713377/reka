@@ -2,6 +2,16 @@ Télécharge **REKA.exe** et lance-le. Il faut Voicemeeter (Potato ou Banana) et
 effets, REAPER, FL Studio ou Equalizer APO. REKA se met ensuite à jour toute seule (pill
 « Mise à jour » du Master). Pour voir la console sans rien installer : `REKA.exe --demo`.
 
+## 1.1.2
+
+- **Corrigé : le message « Failed to remove temporary directory »** à la fermeture ou au
+  redémarrage de REKA. Voicemeeter, REAPER, FL Studio, l'éditeur d'Equalizer APO et le moteur
+  d'effets intégré ne verrouillent plus le dossier temporaire de REKA. Si autre chose le bloque
+  (un antivirus, par exemple), REKA se ferme quand même, sans message.
+- REKA supprime toute seule les anciens dossiers temporaires qu'elle avait laissés sur le PC.
+- En installant cette mise à jour depuis une version plus ancienne, le message peut encore
+  apparaître **une dernière fois** : clique sur OK.
+
 ## 1.1.1
 
 - **Surnom et couleur par plugin** : clic droit sur un effet → **Surnom et couleur…**. « Pro-Q 4 »

@@ -9,3 +9,4 @@ selftest/
 *.log
 reaper_mixer/build_info.json
 reaper_mixer/engine/
+reaper_mixer/bootloader/

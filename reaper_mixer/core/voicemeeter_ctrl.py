@@ -31,6 +31,8 @@ from typing import Iterable
 
 from PySide6.QtCore import QObject, Signal
 
+from core.launch import external_launch
+
 log = logging.getLogger(__name__)
 
 CHANNELS_PER_BUS = 8
@@ -289,7 +291,8 @@ class VoicemeeterController(QObject):
             logging.getLogger("voicemeeterlib").setLevel(logging.CRITICAL)
             self._remote = voicemeeterlib.api(self._kind, timeout=5)
         try:
-            self._remote.login()
+            with external_launch():       # la lib lance Voicemeeter s'il n'est pas ouvert
+                self._remote.login()
         except Exception:
             # Le login de la DLL a pu réussir avant l'échec : sans logout, le
             # prochain essai serait refusé (« déjà connecté »).
