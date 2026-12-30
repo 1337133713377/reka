@@ -11,12 +11,13 @@ import logging
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QUrl
-from PySide6.QtGui import QDesktopServices, QPixmap
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (QDialog, QHBoxLayout, QLabel, QProgressBar, QPushButton,
                                QVBoxLayout, QWidget)
 
 from core import config
+from core.launch import open_url
 from core.updater import (BuildInfo, UpdateDownloader, UpdateError, UpdateInfo, can_self_update,
                           install)
 
@@ -108,7 +109,7 @@ class UpdateDialog(QDialog):
         self.reject()
 
     def _open_browser(self) -> None:
-        QDesktopServices.openUrl(QUrl(self.update_info.url))
+        open_url(self.update_info.url)
 
     def start_install(self) -> None:
         if self._downloader is not None:

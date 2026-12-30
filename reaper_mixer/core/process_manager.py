@@ -37,6 +37,7 @@ from typing import Callable, Iterator
 import psutil
 
 from core import config
+from core.launch import external_launch
 from core.voicemeeter_ctrl import EDITIONS, edition, strip_channels
 
 IS_WINDOWS = sys.platform == "win32"
@@ -714,7 +715,6 @@ class ProcessManager:
         # l'utilisateur doit voir. Le masquage se fait par scrutation.
         kwargs: dict = {
             "cwd": str(exe.parent),
-            "env": {**os.environ, **env},
             # Flux explicites : en mode --windowed, PyInstaller n'a pas de
             # stdin/stdout valides à transmettre au processus enfant.
             "stdin": subprocess.DEVNULL,
@@ -722,7 +722,8 @@ class ProcessManager:
             "stderr": subprocess.DEVNULL,
         }
         try:
-            popen = subprocess.Popen(cmd, **kwargs)
+            with external_launch():
+                popen = subprocess.Popen(cmd, env={**os.environ, **env}, **kwargs)
             proc = psutil.Process(popen.pid)
         except (OSError, psutil.Error) as exc:
             raise ProcessStartError(f"Impossible de lancer {spec.name} : {exc}") from exc
